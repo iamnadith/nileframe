@@ -15,6 +15,7 @@
 !workers/backend-processor/src/**
 !workers/backend-processor/package.json
 !workers/backend-processor/package-lock.json
+!workers/backend-processor/tsconfig.json
 !tools/build-processor-runtime.mjs
 !types/
 !types/**

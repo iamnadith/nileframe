@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const folder = join(root, 'workers', 'backend-processor');
 const source = JSON.parse(await readFile(join(folder, 'package.json'), 'utf8'));
 const compiled = await build({ entryPoints: [join(folder, 'src/index.ts')], bundle: true, write: false,
-  platform: 'node', target: 'node22', format: 'esm', packages: 'external' });
+  platform: 'node', target: 'node22', format: 'esm', packages: 'external', tsconfig: join(folder, 'tsconfig.json') });
 const contents = {
   'index.mjs': compiled.outputFiles[0].text,
   'package.json': JSON.stringify({ ...source, scripts: { start: 'node index.mjs' } }, null, 2),
