@@ -153,7 +153,10 @@ const orchestratorRequest = async (
   );
   if (!response.ok) {
     if (response.status === 401 && MANAGED) await handleProcessorShutdown('authorization revoked');
-    if (response.status === 401 && (process.env.NILEFRAME_DESKTOP_PROCESSOR === '1' || process.env.NILEFRAME_SERVICE_PROCESSOR === '1')) process.exit(75);
+    if (response.status === 401 && (process.env.NILEFRAME_DESKTOP_PROCESSOR === '1' || process.env.NILEFRAME_SERVICE_PROCESSOR === '1')) {
+      stopVideoTools();
+      process.exit(75);
+    }
     const text = await response.text();
     throw new Error(text || `Orchestrator request failed: ${pathname}`);
   }
