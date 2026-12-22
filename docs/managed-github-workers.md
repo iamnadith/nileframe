@@ -50,7 +50,7 @@ A separate deployed orchestrator must advertise `managedProcessorProtocol: 1`; u
 
 ## Local and server processors
 
-In **Add worker / Local / server**, name the worker and create a setup command. Run the Windows command in an administrator PowerShell on Windows x64, or the Linux command with sudo on an x64/arm64 systemd host. The host needs outbound HTTPS access to the panel, storage, nodejs.org, npm and the native FFmpeg package downloads. The scripts install a private Node 22 runtime, fetch this panel build's processor runtime and register an automatic startup task/service. GitHub and multiple server instances can run together, including multiple instances on one machine.
+In **Add worker / Local / server**, name the worker and create a setup command. Run the Windows command in an administrator PowerShell on Windows x64, or the Linux command with sudo on an x64 systemd host. The host needs outbound HTTPS access to the panel, storage, nodejs.org, npm and the native FFmpeg package downloads. The scripts install a private Node 22 runtime, fetch this panel build's processor runtime and register an automatic startup task/service. GitHub and multiple server instances can run together, including multiple instances on one machine. ARM hosts are not supported by the bundled native toolchain.
 
 Setup commands expire after ten minutes. The installer generates its own permanent credential and sends it with the one-time code and exact instance ID; only hashes are stored in PostgreSQL. Repeating a successful command repairs that same installation and retains its identity. A lost enrollment response is retryable with the saved credential. Commands contain no shared processor secret. Treat an unused command as a temporary credential and do not share it.
 

@@ -40,7 +40,7 @@ function run(command, args, options = {}) {
     child.stdout?.on('data', chunk => { output = (output + chunk).slice(-32000); });
     child.stderr?.on('data', chunk => { output = (output + chunk).slice(-32000); });
     child.once('error', () => reject(new Error('Required system tool is unavailable.')));
-    child.once('close', code => code === 0 ? resolveRun(output.trim()) : reject(new Error(`Setup command failed: ${command.split(/[\\/]/).pop()} (${code}).`)));
+    child.once('close', code => code === 0 ? resolveRun(output.trim()) : reject(new Error(`Setup command failed: ${command.split(/[\\/]/).pop()} (${code}). ${output.trim().slice(-4000)}`)));
   });
 }
 async function atomicJson(file, data) {
@@ -153,6 +153,7 @@ async function installProcessorRuntime({ panel: panelValue, code, instance, base
   instance = instance.toLowerCase();
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required.');
   if (!['win32', 'linux'].includes(process.platform)) throw new Error('Use Windows or systemd Linux for automatic service installation.');
+  if (process.arch !== 'x64') throw new Error('Automatic service setup currently requires an x64 host.');
   const key = digest(panel + '/' + instance).slice(0, 12);
   const installationBase = resolve(base ?? (process.platform === 'win32' ? join(process.env.ProgramData || 'C:/ProgramData', 'NileframeProcessors') : '/opt/nileframe-processors'));
   await prepareBase(installationBase);

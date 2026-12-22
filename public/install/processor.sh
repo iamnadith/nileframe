@@ -16,7 +16,7 @@ if ! command -v systemctl >/dev/null; then echo 'A systemd Linux host is require
 if [[ ! "$panel" =~ ^https://[^/\?\#\ @]+/?$ ]] || [[ ! "$code" =~ ^[A-Za-z0-9_-]{43}$ ]]; then echo 'Invalid Panel URL or setup code.' >&2; exit 1; fi
 if [[ ! "$instance" =~ ^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$ ]]; then echo 'Invalid worker instance.' >&2; exit 1; fi
 panel="${panel%/}"
-case "$(uname -m)" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) echo 'Unsupported processor architecture.' >&2; exit 1 ;; esac
+case "$(uname -m)" in x86_64) arch=x64 ;; *) echo 'Automatic setup currently requires Linux x64.' >&2; exit 1 ;; esac
 for tool in curl tar sha256sum awk; do command -v "$tool" >/dev/null || { echo "Install required system tool: $tool" >&2; exit 1; }; done
 cache=/opt/nileframe-node
 if [ -L "$cache" ]; then echo 'Unsafe Node.js cache path.' >&2; exit 1; fi
