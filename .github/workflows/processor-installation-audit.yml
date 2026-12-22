@@ -35,9 +35,9 @@ jobs:
       - run: node --test tools/processor-installation.test.mjs
       - name: Install and exercise Linux services
         if: runner.os == 'Linux'
-        run: sudo env NILEFRAME_DISPOSABLE_SERVICE_AUDIT=1 "$(command -v node)" tools/audit-installed-processor.mjs
+        run: sudo env NILEFRAME_DISPOSABLE_SERVICE_AUDIT=1 "$(command -v node)" tools/audit-processor-loaders.mjs
       - name: Install and exercise Windows services
         if: runner.os == 'Windows'
         env:
           NILEFRAME_DISPOSABLE_SERVICE_AUDIT: '1'
-        run: node tools/audit-installed-processor.mjs
+        run: node tools/audit-processor-loaders.mjs

@@ -36,7 +36,7 @@ folder="$cache/${archive%.tar.gz}"
 if [ ! -x "$folder/bin/node" ]; then
   curl --fail --silent --show-error --proto '=https' --tlsv1.2 "https://nodejs.org/dist/$version/$archive" -o "$stage/$archive"
   (cd "$stage"; awk -v file="$archive" '$2 == file {print}' SHASUMS256.txt | sha256sum --check --status)
-  tar -xzf "$stage/$archive" -C "$stage"
+  tar --no-same-owner -xzf "$stage/$archive" -C "$stage"
   if [ ! -d "$folder" ]; then mv -- "$stage/${archive%.tar.gz}" "$folder"; fi
 fi
 if [ "$(stat -c %u "$folder/bin/node")" != 0 ]; then echo 'Node.js runtime has unsafe ownership.' >&2; exit 1; fi
