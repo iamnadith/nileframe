@@ -58,7 +58,9 @@ const serviceKey = host => digest(origin + '/' + host.instance).slice(0, 12);
 const folder = host => join(base, serviceKey(host));
 async function run(command, args) {
   return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const env = { ...process.env };
+    if (process.platform === 'win32' && command === 'powershell.exe') for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
     let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-16000); });
     child.once('error', reject); child.once('close', code => code === 0 ? resolveRun(output.trim()) : reject(new Error(`Native service operation failed: ${command} (${code}). ${output.slice(-1000)}`)));
   });
@@ -103,6 +105,11 @@ try {
   for (const host of hosts) {
     const log = await readFile(join(folder(host), 'data/processor.log'), 'utf8').catch(() => 'No processor log.');
     console.error(log.slice(-5000));
+    if (process.platform === 'linux') {
+      await run('systemd-analyze', ['verify', join('/etc/systemd/system', `nileframe-processor-${serviceKey(host)}.service`)]).catch(reason => console.error(reason.message));
+      const journal = await run('journalctl', ['-u', `nileframe-processor-${serviceKey(host)}.service`, '-n', '15', '--no-pager']).catch(() => 'No journal.');
+      console.error(journal);
+    }
   }
   throw error;
 } finally {

@@ -35,7 +35,12 @@ export function validateRuntime(runtime) {
 }
 function run(command, args, options = {}) {
   return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...options });
+    const env = { ...process.env, ...options.env };
+    // PowerShell 7's module path cannot be reused by Windows PowerShell 5.1.
+    if (process.platform === 'win32' && command === 'powershell.exe') {
+      for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+    }
+    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...options, env });
     let output = '';
     child.stdout?.on('data', chunk => { output = (output + chunk).slice(-32000); });
     child.stderr?.on('data', chunk => { output = (output + chunk).slice(-32000); });
@@ -132,7 +137,7 @@ async function installService(root, key) {
     await chmod(join(root, 'private', 'config.json'), 0o640); await chown(join(root, 'private', 'config.json'), 0, gid);
     for (const folder of [join(root, 'data'), join(root, 'data', 'tmp')]) { await chown(folder, uid, gid); await chmod(folder, 0o700); }
     const unit = `nileframe-processor-${key}.service`;
-    await writeFile(join('/etc/systemd/system', unit), `[Unit]\nDescription=Nileframe video processor\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=${serviceUser}\nGroup=${serviceUser}\nWorkingDirectory=${unitQuote(root)}\nExecStart=${unitQuote(process.execPath)} ${unitQuote(supervisor)}\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${unitQuote(join(root, 'data'))}\n\n[Install]\nWantedBy=multi-user.target\n`, { mode: 0o644 });
+    await writeFile(join('/etc/systemd/system', unit), `[Unit]\nDescription=Nileframe video processor\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=${serviceUser}\nGroup=${serviceUser}\nWorkingDirectory=${safePath(root).replaceAll('%', '%%')}\nExecStart=${unitQuote(process.execPath)} ${unitQuote(supervisor)}\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${unitQuote(join(root, 'data'))}\n\n[Install]\nWantedBy=multi-user.target\n`, { mode: 0o644 });
     await run('systemctl', ['daemon-reload']);
     await run('systemctl', ['enable', unit]); await run('systemctl', ['restart', unit]);
   } else throw new Error('Automatic service setup supports Windows and systemd Linux.');
