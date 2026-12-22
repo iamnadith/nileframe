@@ -13,6 +13,7 @@ import {
   detectStorageProvider,
   findAvailableMediaId,
   getValidSubtitleUploadMetadata,
+  getFileParts,
   isDeferredSourceCleanupSafe,
   isExactVerifiedStorageCopy,
   isAllowedStreamDerivativeKey,
@@ -778,6 +779,16 @@ test('processor derivatives keep the registered source basename', () => {
   assert.equal(isAllowedProcessorUploadKey(
     'different-video-stream.mp4', source, 'avi',
   ), false);
+});
+
+test('processing names decode URL filenames once without decoding literal storage keys', () => {
+  const name = '@ADL_Drama-Filing.for.Love.E01.TVing.540p.x265-test';
+  const source = `https://media.example.test/${encodeURIComponent(name)}.mkv?download=1`;
+  assert.deepEqual(getFileParts(source), { fileName: `${name}.mkv`, fileNameBase: name, extension: 'mkv' });
+  assert.equal(isAllowedProcessorUploadKey(`${getFileParts(source).fileNameBase}-stream.mp4`, `${name}.mkv`, 'mkv'), true);
+  assert.equal(getFileParts('https://media.example.test/%2540literal.mkv').fileNameBase, '%40literal');
+  assert.equal(getFileParts('folder/%40literal.mkv').fileNameBase, '%40literal');
+  assert.equal(getFileParts('https://media.example.test/plain.mp4#ignored').extension, 'mp4');
 });
 
 test('subtitle upload metadata keeps named multi-track files and rejects unrelated paths', () => {

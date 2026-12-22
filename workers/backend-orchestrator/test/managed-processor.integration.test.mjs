@@ -68,5 +68,18 @@ test('managed processors atomically claim distinct assets and reject stale or su
     const due = await call('/status', deviceA);
     assert.equal(due.status, 200, await due.clone().text());
     assert.equal((await due.json()).managedRegistrations, 1, 'A due copy must resume even at its allocation attempt limit');
+    // Encoded filenames must survive claim, storage probes and completion.
+    await call('/jobs/complete', deviceA, 'POST', completion(b, b), b);
+    const encodedId = 'sample-encoded', encodedBase = '@Drama-file';
+    await pool.query("INSERT INTO media(id,url,extension,media_type,transcode_status) VALUES($1,$2,'mkv','video','pending')",
+      [encodedId, `https://media.example.test/${encodeURIComponent(encodedBase)}.mkv`]);
+    const encodedClaim = await (await call('/jobs/claim?limit=1', deviceA)).json();
+    assert.equal(encodedClaim.jobs[0].photoId, encodedId);
+    assert.equal(encodedClaim.jobs[0].fileNameBase, encodedBase);
+    const probeKey = encodeURIComponent(`${encodedBase}-stream.mp4`);
+    assert.equal((await call(`/jobs/storage/status?key=${probeKey}`, deviceA, 'GET', undefined, encodedId)).status, 200);
+    const encodedComplete = await call('/jobs/complete', deviceA, 'POST', completion(encodedId, encodedBase), encodedId);
+    assert.equal(encodedComplete.status, 200, await encodedComplete.clone().text());
+    assert.equal((await pool.query('SELECT transcode_status FROM media WHERE id=$1', [encodedId])).rows[0].transcode_status, 'ready');
   } finally { global.fetch = originalFetch; await Promise.allSettled(work); await pool.end(); }
 });

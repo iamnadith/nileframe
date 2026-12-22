@@ -873,8 +873,17 @@ const parseDateValue = (value?: string | Date | null) => {
 const sleep = (ms: number) =>
   new Promise<void>(resolve => setTimeout(resolve, ms));
 
-const getFileParts = (key: string) => {
-  const normalized = key.split('?')[0] || '';
+export const getFileParts = (key: string) => {
+  let normalized = key.split('?')[0] || '';
+  if (/^https?:\/\//i.test(key)) {
+    // Storage URLs encode names, while storage keys already name the object.
+    // Decode only URL paths, exactly once, so claims and artifact checks use
+    // the same basename without changing literal percent sequences in keys.
+    try {
+      normalized = new URL(key).pathname.split('/')
+        .map(segment => safeDecodeURIComponent(segment)).join('/');
+    } catch { /* Preserve the existing fallback for non-URL inputs. */ }
+  }
   const fileName = normalized.split('/').pop() || normalized;
   const lastDot = fileName.lastIndexOf('.');
   const fileNameBase = lastDot >= 0

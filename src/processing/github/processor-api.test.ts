@@ -3,6 +3,7 @@ import { GET, POST } from '../../../app/api/v1/processor/[...operation]/route';
 const id = '11111111-1111-4111-8111-111111111111';
 let mockManaged: { id: string; owner: string; managed: true; mayClaim: boolean } | null;
 let mockDesktop: { id: string; owner: string } | null;
+let mockSourceUrl = 'https://storage.example.test/assigned.mp4';
 const mockForward = jest.fn(async (_transport: unknown, path: string, _init: RequestInit) => Response.json(
   path.startsWith('/jobs/config') ? { claimLimit: 3, processorRegistrationEnabled: true } : { ok: true }));
 const mockTouch = jest.fn();
@@ -10,10 +11,11 @@ jest.mock('@/processing/transport', () => ({ getProcessingTransport: async () =>
   supportsProcessorDevices: async () => true, processingRequest: (...args: [unknown, string, RequestInit]) => mockForward(...args) }));
 jest.mock('@/processing/github/identity', () => ({ authenticateManagedRun: async () => mockManaged, touchManagedRun: (...args: unknown[]) => mockTouch(...args) }));
 jest.mock('@/access/processor-devices', () => ({ authenticateProcessorDevice: async () => mockDesktop,
-  processorCanUpdate: async (_id: string, media: string) => media === 'assigned-media' ? { url: 'https://storage.example.test/assigned.mp4' } : null }));
+  processorCanUpdate: async (_id: string, media: string) => media === 'assigned-media' ? { url: mockSourceUrl } : null }));
 jest.mock('next/server', () => ({ after: jest.fn() }));
 beforeEach(() => {
   mockManaged = { id, owner: 'fixture-owner', managed: true, mayClaim: true }; mockDesktop = null;
+  mockSourceUrl = 'https://storage.example.test/assigned.mp4';
   mockForward.mockClear(); mockTouch.mockClear();
 });
 const request = (path: string, method = 'GET', job?: string) => new Request('https://panel.example.test/api/v1/processor/' + path, {
@@ -62,4 +64,16 @@ it('rejects revoked or unrecognized credentials', async () => {
   mockManaged = null; mockDesktop = null;
   expect((await GET(request('jobs/claim'), context('jobs/claim'))).status).toBe(401);
   expect(mockForward).not.toHaveBeenCalled();
+});
+
+it('accepts decoded artifacts for an encoded source URL without allowing another media namespace', async () => {
+  mockSourceUrl = 'https://storage.example.test/%40Drama-file.mkv';
+  for (const key of ['@Drama-file-stream.mp4', '@Drama-file-hls.m3u8']) {
+    const path = 'jobs/storage/status?key=' + encodeURIComponent(key);
+    expect((await GET(request(path, 'GET', 'assigned-media'), context(path))).status).toBe(200);
+  }
+  for (const key of ['%40Drama-file-stream.mp4', 'another-file-stream.mp4']) {
+    const path = 'jobs/storage/status?key=' + encodeURIComponent(key);
+    expect((await GET(request(path, 'GET', 'assigned-media'), context(path))).status).toBe(403);
+  }
 });
