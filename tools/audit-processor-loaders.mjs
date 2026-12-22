@@ -8,6 +8,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { psQuote } from '../public/install/processor-bootstrap.mjs';
 
 assert.equal(process.env.NILEFRAME_DISPOSABLE_SERVICE_AUDIT, '1', 'Requires an explicitly disposable elevated host.');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +41,11 @@ try {
     assert.equal(value('--instance'),${JSON.stringify(instance)});
     await import(${JSON.stringify(pathToFileURL(join(root, 'tools/audit-installed-processor.mjs')).href)});`;
   server = createServer({ key: privateKey, cert }, (request, response) => {
+    if (request.url === '/install/processor.ps1' || request.url === '/install/processor.sh') {
+      const file = request.url.split('/').pop();
+      response.setHeader('content-type', file.endsWith('.ps1') ? 'application/octet-stream' : 'application/x-sh');
+      readFile(join(root, 'public/install', file)).then(data => response.end(data)).catch(() => { response.statusCode = 500; response.end(); }); return;
+    }
     if (request.url !== '/install/processor-bootstrap.mjs') { response.statusCode = 404; return response.end(); }
     response.setHeader('content-type', 'text/javascript'); response.end(fixture());
   }).listen(0, '127.0.0.1');
@@ -48,12 +54,16 @@ try {
   if (process.platform === 'win32') {
     thumbprint = new X509Certificate(cert).fingerprint.replaceAll(':', '');
     await run('certutil.exe', ['-addstore', 'Root', certificate]);
-    output = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'public/install/processor.ps1'), '-PanelUrl', origin, '-Code', code, '-Instance', instance]);
+    const command = `& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(origin + '/install/processor.ps1')}).Content)) -PanelUrl ${psQuote(origin)} -Code ${psQuote(code)} -Instance ${psQuote(instance)}`;
+    output = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]);
+    output += await run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', command]);
   } else {
     assert.equal(process.getuid(), 0);
     const authorities = join(temporary, 'ca-bundle.pem');
     await writeFile(authorities, Buffer.concat([await readFile('/etc/ssl/certs/ca-certificates.crt'), Buffer.from('\n'), cert]), { mode: 0o600 });
-    output = await run('bash', [join(root, 'public/install/processor.sh'), '--panel', origin, '--code', code, '--instance', instance], { CURL_CA_BUNDLE: authorities });
+    const script = join(temporary, 'processor.sh');
+    await run('curl', ['--fail', '--silent', '--show-error', '--proto', '=https', origin + '/install/processor.sh', '-o', script], { CURL_CA_BUNDLE: authorities });
+    output = await run('bash', [script, '--panel', origin, '--code', code, '--instance', instance], { CURL_CA_BUNDLE: authorities });
   }
   assert.match(output, /Native service audit passed/); console.log(output);
   console.log('Full installer loader passed: official Node download/checksum/extraction, TLS bootstrap delivery, exact command binding and real startup workers.');

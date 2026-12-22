@@ -20,7 +20,7 @@ case "$(uname -m)" in x86_64) arch=x64 ;; *) echo 'Automatic setup currently req
 for tool in curl tar sha256sum awk; do command -v "$tool" >/dev/null || { echo "Install required system tool: $tool" >&2; exit 1; }; done
 cache=/opt/nileframe-node
 if [ -L "$cache" ]; then echo 'Unsafe Node.js cache path.' >&2; exit 1; fi
-mkdir -p "$cache"
+mkdir -p -m 755 "$cache"
 if [ "$(stat -c %u "$cache")" != 0 ]; then echo 'Node.js cache must belong to root.' >&2; exit 1; fi
 cache_mode="$(stat -c %a "$cache")"
 if (( (8#$cache_mode & 8#022) != 0 )); then echo 'Node.js cache is writable by another user.' >&2; exit 1; fi

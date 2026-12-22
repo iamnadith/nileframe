@@ -53,6 +53,15 @@ async function atomicJson(file, data) {
   await writeFile(temporary, JSON.stringify(data), { mode: 0o600 });
   await rename(temporary, file);
 }
+async function clearLinuxAcl(folder) {
+  try { await run('setfacl', ['--remove-all', '--remove-default', '--', folder]); }
+  catch {
+    // Normal POSIX hosts do not need ACL utilities. Inherited named grants
+    // must be removed before this directory can contain service credentials.
+    const permissions = await run('ls', ['-ld', '--', folder], { env: { LC_ALL: 'C' } });
+    if (permissions.split(/\s/)[0].includes('+')) throw new Error('Install the Linux acl utilities, then run setup again.');
+  }
+}
 async function prepareBase(base) {
   if (resolve(base) === resolve(homedir()) || resolve(base) === resolve(base, '..')) throw new Error('Choose a dedicated installation directory.');
   if (existsSync(base)) {
@@ -80,7 +89,7 @@ async function prepareBase(base) {
       $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($service,'ReadAndExecute','Allow')))
       Set-Acl -LiteralPath ${psQuote(base)} -AclObject $acl
     `]);
-  } else await chmod(base, 0o755);
+  } else { await clearLinuxAcl(base); await chmod(base, 0o755); }
   await writeFile(join(base, '.processor-base'), JSON.stringify({ kind: 'nileframe-processor-base' }), { mode: 0o644 });
 }
 async function privateRoot(root) {
@@ -91,6 +100,7 @@ async function privateRoot(root) {
     if (marker.kind !== 'nileframe-processor') throw new Error('Installation directory is already in use.');
     if (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o022)) throw new Error('Installation directory has unsafe ownership or permissions.');
   } else await mkdir(root, { recursive: true, mode: 0o700 });
+  if (process.platform === 'linux') await clearLinuxAcl(root);
   if (process.platform === 'win32') {
     const identity = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value']);
     const owner = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath ${psQuote(root)}).GetOwner([Security.Principal.SecurityIdentifier]).Value`]);
@@ -99,6 +109,11 @@ async function privateRoot(root) {
   }
   await mkdir(join(root, 'private'), { recursive: true, mode: 0o700 });
   await mkdir(join(root, 'data', 'tmp'), { recursive: true, mode: 0o700 });
+  for (const folder of [join(root, 'private'), join(root, 'data'), join(root, 'data', 'tmp')]) {
+    const stat = await lstat(folder);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('Unsafe worker data directory.');
+    if (process.platform === 'linux') await clearLinuxAcl(folder);
+  }
 }
 async function lockInstallation(root) {
   const file = join(root, 'install.lock');
