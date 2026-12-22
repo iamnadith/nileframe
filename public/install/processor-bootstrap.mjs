@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { chmod, chown, lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { chmod, chown, lstat, mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,7 @@ async function atomicJson(file, data) {
   await rename(temporary, file);
 }
 async function clearLinuxAcl(folder) {
-  try { await run('setfacl', ['--remove-all', '--remove-default', '--', folder]); }
+  try { await run('setfacl', ['--physical', '--remove-all', '--remove-default', '--', folder]); }
   catch {
     // Normal POSIX hosts do not need ACL utilities. Inherited named grants
     // must be removed before this directory can contain service credentials.
@@ -131,7 +131,7 @@ async function installService(root, key) {
   const supervisor = join(root, 'supervisor.mjs');
   if (process.platform === 'win32') {
     await run('icacls.exe', [root, '/grant:r', '*S-1-5-19:(OI)(CI)RX']);
-    await run('icacls.exe', [join(root, 'data'), '/grant:r', '*S-1-5-19:(OI)(CI)M']);
+    await run('icacls.exe', [join(root, 'data'), '/L', '/grant:r', '*S-1-5-19:(OI)(CI)M']);
     const task = `Nileframe Processor ${key}`;
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
       $ErrorActionPreference='Stop'
@@ -150,7 +150,13 @@ async function installService(root, key) {
     const uid = Number(await run('id', ['-u', serviceUser])), gid = Number(await run('id', ['-g', serviceUser]));
     await chmod(root, 0o755); await chmod(join(root, 'private'), 0o750); await chown(join(root, 'private'), 0, gid);
     await chmod(join(root, 'private', 'config.json'), 0o640); await chown(join(root, 'private', 'config.json'), 0, gid);
-    for (const folder of [join(root, 'data'), join(root, 'data', 'tmp')]) { await chown(folder, uid, gid); await chmod(folder, 0o700); }
+    for (const folder of [join(root, 'data'), join(root, 'data', 'tmp')]) {
+      // The service owns its scratch directory. A repair must never follow a
+      // substituted link while applying privileged ownership/permission changes.
+      const directory = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      try { await directory.chown(uid, gid); await directory.chmod(0o700); }
+      finally { await directory.close(); }
+    }
     const unit = `nileframe-processor-${key}.service`;
     await writeFile(join('/etc/systemd/system', unit), `[Unit]\nDescription=Nileframe video processor\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=${serviceUser}\nGroup=${serviceUser}\nWorkingDirectory=${safePath(root).replaceAll('%', '%%')}\nExecStart=${unitQuote(process.execPath)} ${unitQuote(supervisor)}\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${unitQuote(join(root, 'data'))}\n\n[Install]\nWantedBy=multi-user.target\n`, { mode: 0o644 });
     await run('systemctl', ['daemon-reload']);

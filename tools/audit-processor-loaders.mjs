@@ -54,7 +54,7 @@ try {
   if (process.platform === 'win32') {
     thumbprint = new X509Certificate(cert).fingerprint.replaceAll(':', '');
     await run('certutil.exe', ['-addstore', 'Root', certificate]);
-    const command = `& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(origin + '/install/processor.ps1')}).Content)) -PanelUrl ${psQuote(origin)} -Code ${psQuote(code)} -Instance ${psQuote(instance)}`;
+    const command = `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(origin + '/install/processor.ps1')}).RawContentStream.ToArray()))) -PanelUrl ${psQuote(origin)} -Code ${psQuote(code)} -Instance ${psQuote(instance)}`;
     output = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]);
     output += await run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', command]);
   } else {

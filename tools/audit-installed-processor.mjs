@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { readFile, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, rmdir, stat, symlink, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,17 @@ try {
       for (const sid of ['S-1-1-0', 'S-1-5-11', 'S-1-5-32-545']) assert.ok(!principals.split(/\s+/).includes(sid), 'Worker credentials must not be readable by ordinary users');
     }
   }
+  const scratch = join(folder(hosts[0]), 'data/tmp'), victim = join(base, 'protected-link-probe');
+  await mkdir(victim, { mode: 0o700 });
+  const permissions = async () => process.platform === 'win32'
+    ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath ${psQuote(victim)}).Sddl`])
+    : String((await stat(victim)).mode);
+  const before = await permissions();
+  await until(async () => (await readdir(scratch)).length === 0, 'processor scratch cleanup');
+  await rmdir(scratch); await symlink(victim, scratch, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(() => installProcessor({ panel: origin, code: hosts[0].code, instance: hosts[0].instance, base }), /Unsafe worker data directory/);
+  assert.equal(await permissions(), before, 'Repair must never change a substituted directory target');
+  await unlink(scratch); await mkdir(scratch, { mode: 0o700 });
   await installProcessor({ panel: origin, code: hosts[0].code, instance: hosts[0].instance, base });
   assert.equal(hosts[0].enrollments, 1, 'Repair must retain the device identity and credential');
   hosts[1].outage = true; const outageRequests = hosts[1].requests;

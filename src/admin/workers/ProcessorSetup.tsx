@@ -55,7 +55,7 @@ export default function ProcessorSetup({ githubConfiguration, oauthConfigured = 
   };
   const linuxArguments = setup ? `--panel ${quote(setup.panel)} --code ${quote(setup.code)} --instance ${quote(setup.instance)}` : '';
   const command = !setup ? '' : platform === 'windows'
-    ? `& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(setup.panel + '/install/processor.ps1')}).Content)) -PanelUrl ${powershellQuote(setup.panel)} -Code ${powershellQuote(setup.code)} -Instance ${powershellQuote(setup.instance)}`
+    ? `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(setup.panel + '/install/processor.ps1')}).RawContentStream.ToArray()))) -PanelUrl ${powershellQuote(setup.panel)} -Code ${powershellQuote(setup.code)} -Instance ${powershellQuote(setup.instance)}`
     : `(\nsetup_file="$(mktemp)" || exit\ntrap 'rm -f -- "$setup_file"' EXIT\ncurl --fail --silent --show-error --proto '=https' ${quote(setup.panel + '/install/processor.sh')} -o "$setup_file" || exit\nif [ "$(id -u)" -eq 0 ]; then\n  bash "$setup_file" ${linuxArguments}\nelse\n  sudo bash "$setup_file" ${linuxArguments}\nfi\n)`;
   return <Tabs defaultValue="github" className="min-w-0 gap-6">
     <TabsList className="w-full" aria-label="Worker hosting">
