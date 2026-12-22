@@ -53,9 +53,10 @@ export default function ProcessorSetup({ githubConfiguration, oauthConfigured = 
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Setup command could not be created.'); }
     finally { creating.current = false; setBusy(false); onBusyChange?.(false); }
   };
+  const linuxArguments = setup ? `--panel ${quote(setup.panel)} --code ${quote(setup.code)} --instance ${quote(setup.instance)}` : '';
   const command = !setup ? '' : platform === 'windows'
     ? `& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(setup.panel + '/install/processor.ps1')}).Content)) -PanelUrl ${powershellQuote(setup.panel)} -Code ${powershellQuote(setup.code)} -Instance ${powershellQuote(setup.instance)}`
-    : `setup_file="$(mktemp)" &&\ncurl --fail --silent --show-error --proto '=https' ${quote(setup.panel + '/install/processor.sh')} -o "$setup_file" &&\nsudo bash "$setup_file" --panel ${quote(setup.panel)} --code ${quote(setup.code)} --instance ${quote(setup.instance)};\nrm -f -- "$setup_file"`;
+    : `(\nsetup_file="$(mktemp)" || exit\ntrap 'rm -f -- "$setup_file"' EXIT\ncurl --fail --silent --show-error --proto '=https' ${quote(setup.panel + '/install/processor.sh')} -o "$setup_file" || exit\nif [ "$(id -u)" -eq 0 ]; then\n  bash "$setup_file" ${linuxArguments}\nelse\n  sudo bash "$setup_file" ${linuxArguments}\nfi\n)`;
   return <Tabs defaultValue="github" className="min-w-0 gap-6">
     <TabsList className="w-full" aria-label="Worker hosting">
       <TabsTrigger value="github"><GitFork />GitHub</TabsTrigger>
@@ -77,7 +78,7 @@ export default function ProcessorSetup({ githubConfiguration, oauthConfigured = 
           <ToggleGroup value={[platform]} onValueChange={values => { if (values[0]) { setPlatform(String(values[0])); setCopied(false); } }} variant="outline" size="sm" aria-label="Server operating system">
             <ToggleGroupItem value="windows">Windows</ToggleGroupItem><ToggleGroupItem value="linux">Ubuntu / Linux</ToggleGroupItem>
           </ToggleGroup>
-          <p className="text-sm text-muted-foreground">{platform === 'windows' ? 'Run in PowerShell as Administrator (Windows x64).' : 'Run on Ubuntu or another systemd Linux host.'}</p>
+          <p className="text-sm text-muted-foreground">{platform === 'windows' ? 'Run in PowerShell as Administrator (Windows x64).' : 'Run on Ubuntu or another systemd Linux x64 host.'}</p>
           <pre className="min-w-0 whitespace-pre-wrap break-all rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed" aria-label="Worker setup command">{command}</pre>
           <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{state === 'registered' ? 'Registered. Waiting for its heartbeat.' : 'One-time command. Valid for 10 minutes.'}</p>
             <Button variant="outline" size="sm" onClick={async () => { try { await navigator.clipboard.writeText(command); setCopied(true); } catch { setError('Copy the command above. Clipboard access is unavailable.'); } }}>
