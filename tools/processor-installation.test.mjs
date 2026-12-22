@@ -48,13 +48,15 @@ test('revoked workers stop without restart loops and retain only bounded local l
   assert.equal(await readFile(join(data, 'invocation.json'), 'utf8'), invocation);
 });
 
-test('a hard-terminated supervisor disconnects its worker so it can stop video tools', async () => {
+test('a hard-terminated supervisor leaves neither its worker nor video-tool children running', async () => {
   const folder = await mkdtemp(join(process.env.NILEFRAME_INSTALL_TEST_TMP || os.tmpdir(), 'nf-supervisor-disconnect-'));
   const version = 'b'.repeat(64), marker = join(folder, 'disconnected'), started = join(folder, 'started');
   await mkdir(join(folder, 'private')); await mkdir(join(folder, 'releases', version), { recursive: true });
   await writeFile(join(folder, 'supervisor.mjs'), await readFile(join(root, 'public/install/processor-supervisor.mjs')));
   await writeFile(join(folder, 'private/config.json'), JSON.stringify({ panel: 'https://fixture.example.test', processorId: 'fixture-worker', credential: 'fixture', version }));
-  await writeFile(join(folder, 'releases', version, 'index.mjs'), `import{writeFileSync}from'node:fs';if(!process.send)process.exit(99);writeFileSync(${JSON.stringify(started)},String(process.pid));process.once('disconnect',()=>{writeFileSync(${JSON.stringify(marker)},'stopped');process.exit(0)});setInterval(()=>{},1000);`);
+  const tool = join(folder, 'tool.mjs');
+  await writeFile(tool, 'setTimeout(()=>{},15000);');
+  await writeFile(join(folder, 'releases', version, 'index.mjs'), `import{writeFileSync}from'node:fs';import{spawn}from'node:child_process';if(!process.send)process.exit(99);const tool=spawn(process.execPath,[${JSON.stringify(tool)}],{windowsHide:true,stdio:'ignore'});writeFileSync(${JSON.stringify(started)},JSON.stringify([process.pid,tool.pid]));process.once('disconnect',()=>{tool.kill('SIGKILL');writeFileSync(${JSON.stringify(marker)},'stopped');process.exit(0)});setInterval(()=>{},1000);`);
   const child = spawn(process.execPath, [join(folder, 'supervisor.mjs')], { windowsHide: true, stdio: 'ignore' });
   const waitFile = async file => {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -63,9 +65,18 @@ test('a hard-terminated supervisor disconnects its worker so it can stop video t
     }
     throw new Error('Processor IPC lifecycle timed out.');
   };
+  let pids = [];
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   try {
-    await waitFile(started);
+    pids = JSON.parse(await waitFile(started));
+    assert.ok(pids.every(pid => Number.isInteger(pid) && pid > 0));
     child.kill('SIGKILL');
-    assert.equal(await waitFile(marker), 'stopped');
-  } finally { child.kill('SIGKILL'); }
+    // Windows may terminate the process tree directly; POSIX can notify the
+    // worker over IPC. Both paths must also stop the external video process.
+    for (let attempt = 0; attempt < 100 && pids.some(alive); attempt++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
+    assert.ok(pids.every(pid => !alive(pid)), 'Supervisor termination left an orphan process.');
+  } finally {
+    child.kill('SIGKILL');
+    for (const pid of pids) if (alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* Already stopped. */ } }
+  }
 });
