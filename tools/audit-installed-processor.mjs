@@ -100,6 +100,14 @@ try {
   await unlink(scratch); await mkdir(scratch, { mode: 0o700 });
   await installProcessor({ panel: origin, code: hosts[0].code, instance: hosts[0].instance, base });
   assert.equal(hosts[0].enrollments, 1, 'Repair must retain the device identity and credential');
+  const runningWorkers = async host => {
+    const path = join(folder(host), 'releases') + sep;
+    const commands = process.platform === 'win32'
+      ? await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ForEach-Object { $_.CommandLine }`])
+      : await run('ps', ['-eo', 'args']);
+    return commands.split(/\r?\n/).filter(line => line.includes(path) && line.includes('index.mjs')).length;
+  };
+  await until(async () => await runningWorkers(hosts[0]) === 1, 'exactly one processor after service repair', 30_000);
   hosts[1].outage = true; const outageRequests = hosts[1].requests;
   await until(() => hosts[1].requests > outageRequests, 'temporary outage observed');
   assert.equal(existsSync(join(folder(hosts[1]), 'data/revoked')), false);

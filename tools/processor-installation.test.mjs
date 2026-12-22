@@ -47,3 +47,25 @@ test('revoked workers stop without restart loops and retain only bounded local l
   assert.equal(await start(), 0);
   assert.equal(await readFile(join(data, 'invocation.json'), 'utf8'), invocation);
 });
+
+test('a hard-terminated supervisor disconnects its worker so it can stop video tools', async () => {
+  const folder = await mkdtemp(join(process.env.NILEFRAME_INSTALL_TEST_TMP || os.tmpdir(), 'nf-supervisor-disconnect-'));
+  const version = 'b'.repeat(64), marker = join(folder, 'disconnected'), started = join(folder, 'started');
+  await mkdir(join(folder, 'private')); await mkdir(join(folder, 'releases', version), { recursive: true });
+  await writeFile(join(folder, 'supervisor.mjs'), await readFile(join(root, 'public/install/processor-supervisor.mjs')));
+  await writeFile(join(folder, 'private/config.json'), JSON.stringify({ panel: 'https://fixture.example.test', processorId: 'fixture-worker', credential: 'fixture', version }));
+  await writeFile(join(folder, 'releases', version, 'index.mjs'), `import{writeFileSync}from'node:fs';if(!process.send)process.exit(99);writeFileSync(${JSON.stringify(started)},String(process.pid));process.once('disconnect',()=>{writeFileSync(${JSON.stringify(marker)},'stopped');process.exit(0)});setInterval(()=>{},1000);`);
+  const child = spawn(process.execPath, [join(folder, 'supervisor.mjs')], { windowsHide: true, stdio: 'ignore' });
+  const waitFile = async file => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const value = await readFile(file, 'utf8').catch(() => ''); if (value) return value;
+      await new Promise(resolveWait => setTimeout(resolveWait, 50));
+    }
+    throw new Error('Processor IPC lifecycle timed out.');
+  };
+  try {
+    await waitFile(started);
+    child.kill('SIGKILL');
+    assert.equal(await waitFile(marker), 'stopped');
+  } finally { child.kill('SIGKILL'); }
+});

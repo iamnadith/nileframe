@@ -27,7 +27,7 @@ function start() {
   if (stopping) return;
   const began = Date.now();
   child = spawn(process.execPath, [join(root, 'releases', config.version, 'index.mjs')], {
-    cwd: join(root, 'releases', config.version), env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: join(root, 'releases', config.version), env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   child.stdout.on('data', log); child.stderr.on('data', log);
   child.on('error', () => log('Processor could not start.\n'));
