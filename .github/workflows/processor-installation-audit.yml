@@ -1,0 +1,43 @@
+name: Processor installation audit
+on:
+  workflow_dispatch:
+  push:
+    branches: ['audit/processor-*']
+  pull_request:
+    paths:
+      - 'public/install/**'
+      - 'workers/backend-processor/**'
+      - 'tools/*processor*'
+      - '.github/workflows/processor-installation-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: processor-installation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm install --global pnpm@10.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/build-processor-runtime.mjs
+      - run: node --test tools/processor-installation.test.mjs
+      - name: Install and exercise Linux services
+        if: runner.os == 'Linux'
+        run: sudo env NILEFRAME_DISPOSABLE_SERVICE_AUDIT=1 "$(command -v node)" tools/audit-installed-processor.mjs
+      - name: Install and exercise Windows services
+        if: runner.os == 'Windows'
+        env:
+          NILEFRAME_DISPOSABLE_SERVICE_AUDIT: '1'
+        run: node tools/audit-installed-processor.mjs

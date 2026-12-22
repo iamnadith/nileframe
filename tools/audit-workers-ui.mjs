@@ -1,116 +1,110 @@
-import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { chromium } from 'playwright-core';
+﻿import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import postcss from 'postcss';
-import tailwind from '@tailwindcss/postcss';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const bundle = await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import GithubConfiguration from './src/admin/workers/GithubConfiguration';
-const initial={revision:1,completed:true,values:{NEXT_PUBLIC_DOMAIN:'https://panel.example.test',GITHUB_CLIENT_ID:'fixture-client',GITHUB_CLIENT_SECRET:''},configuredSecrets:['GITHUB_CLIENT_SECRET'],pendingBuild:[]};
-createRoot(document.getElementById('app')).render(<WorkersConsole configuration={<GithubConfiguration initial={initial}/>} />);`,
-  resolveDir: root, loader: 'tsx' }, bundle: true, write: false, platform: 'browser', jsx: 'automatic',
-  tsconfig: join(root, 'tsconfig.json'), plugins: [{ name: 'queue-fixture', setup(builder) {
-    builder.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'router', namespace: 'fixture' }));
-    builder.onResolve({ filter: /^next\/link$/ }, () => ({ path: 'link', namespace: 'fixture' }));
-    builder.onLoad({ filter: /^link$/, namespace: 'fixture' }, () => ({ contents: "import React from 'react';export default function Link(props){return React.createElement('a',props)}", resolveDir: root }));
-    builder.onLoad({ filter: /^router$/, namespace: 'fixture' }, () => ({ contents: 'export const useRouter=()=>({refresh(){}});' }));
-    builder.onResolve({ filter: /^\.\/actions$/ }, args => /[\\/]configuration[\\/]ConfigurationEditor\.tsx$/.test(args.importer) ? { path: 'settings', namespace: 'fixture' } : undefined);
-    builder.onLoad({ filter: /^settings$/, namespace: 'fixture' }, () => ({ contents: `export async function saveConfigurationAction(revision,updates){window.__githubSave=updates;return{configuration:{revision:revision+1,completed:true,values:{NEXT_PUBLIC_DOMAIN:'https://panel.example.test',GITHUB_CLIENT_ID:updates.GITHUB_CLIENT_ID||'fixture-client',GITHUB_CLIENT_SECRET:''},configuredSecrets:['GITHUB_CLIENT_SECRET'],pendingBuild:[]}}}export async function checkConfigurationConnectionsAction(){return{}}` }));
-    builder.onResolve({ filter: /\.\.\/stats\/BackendStats$/ }, () => ({ path: 'queue', namespace: 'fixture' }));
-    builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `import React from 'react';export default function Queue(){return React.createElement('section',{'aria-label':'Queue fixture'},'Queue fixture');}`, resolveDir: root }));
-  } }] });
-console.log('Workers fixture bundled.');
-const css = await postcss([tailwind({ base: root })]).process(await readFile(join(root, 'tailwind.css'), 'utf8'), { from: join(root, 'tailwind.css') });
-const now = new Date().toISOString(), requests = [];
-const account = { id: '22', login: 'fixture-administrator-account', enabled: true, worker_limit: 2, error: null,
-  checked_at: now, provision_state: 'ready', discovery_page: 1, backoff_until: null };
-const repository = { id: '11', account_id: '22', full_name: account.login + '/a-long-renamed-nileframe-copy-with-a-clear-processing-purpose',
-  enabled: true, ready_sha: 'a'.repeat(40) };
-const inventory = { oauthConfigured: true, accounts: [account], repositories: [repository], runs: [
-  { id: '11111111-1111-4111-8111-111111111111', account_id: '22', repository_name: repository.full_name, state: 'in_progress',
-    url: 'https://github.com/fixture/nileframe/actions/runs/123', github_run_id: '123', touched_at: now, busy: true, conclusion: null, created_at: now },
-  { id: '22222222-2222-4222-8222-222222222222', account_id: '22', repository_name: repository.full_name, state: 'uncertain',
-    url: null, busy: false, conclusion: null, created_at: now },
-] };
-let failRead = false;
-const server = createServer(async (req, res) => {
-  if (req.url === '/bundle.js') { res.setHeader('content-type', 'text/javascript'); return res.end(bundle.outputFiles[0].text); }
-  if (req.url === '/style.css') { res.setHeader('content-type', 'text/css'); return res.end(css.css); }
-  if (req.url === '/api/workers') {
-    res.setHeader('content-type', 'application/json');
-    if (req.method === 'POST') {
-      let body = ''; for await (const chunk of req) body += chunk;
-      const data = JSON.parse(body); requests.push(data);
-      if (data.action === 'disconnect') { res.statusCode = 409; return res.end(JSON.stringify({ error: 'Disable this account and wait for its active runs to finish.' })); }
-      if (data.action === 'configure') { account.worker_limit = data.limit; account.enabled = data.enabled; }
-    } else if (failRead) { res.statusCode = 503; return res.end(JSON.stringify({ error: 'Temporary inventory outage' })); }
-    return res.end(JSON.stringify(inventory));
+const require = createRequire(join(root, 'package.json'));
+const { build } = require('esbuild'), { chromium, webkit } = require('playwright-core');
+const postcss = require('postcss'), tailwind = require('@tailwindcss/postcss');
+const output = process.env.NILEFRAME_UI_AUDIT_OUTPUT || join(root, 'scratch', 'workers-ui');
+await mkdir(output, { recursive: true });
+const initial = { revision: 1, completed: true, values: { NEXT_PUBLIC_DOMAIN: 'https://panel.example.test', GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }, configuredSecrets: [], pendingBuild: [] };
+const entry = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import ProcessingConfigurationForm from './src/admin/config/ProcessingConfigurationForm';import AdminInfoNav from './src/admin/AdminInfoNav';import AppGrid from './src/components/AppGrid';import NavClient from './src/app/NavClient';import{PROCESSING_SETTINGS_DEFAULTS}from'./src/processing/settings-schema';
+function App(){const[cfg,setCfg]=useState(${JSON.stringify(initial)}),[settings,setSettings]=useState({...PROCESSING_SETTINGS_DEFAULTS});window.__applyCfg=setCfg;window.__applySettings=setSettings;return <div style={{padding:'0 16px',maxWidth:1312,margin:'0 auto'}}><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div style={{position:'sticky',top:64,zIndex:20,background:'var(--background)',padding:'8px 0'}} data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div><AppGrid contentMain={<main className="mx-auto w-full min-w-0 max-w-4xl px-1 pb-12 pt-5 text-foreground sm:pt-8"><WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/></main>}/></div>}createRoot(document.getElementById('app')).render(<App/>);`;
+const fixtures = {
+  router: `export const usePathname=()=>location.pathname;export const useRouter=()=>({refresh(){},push(){},replace(){},back(){}});export const useLinkStatus=()=>({pending:false});`,
+  link: `import React from'react';export default function Link({children,icon,prefetch,onNavigate,onPrefetch,trackLoadingStatus,flickerThreshold,hrefRef,loader,...props}){return <a {...props} ref={hrefRef}>{icon}{typeof children==='function'?children({isLoading:false}):children}</a>}`,
+  state: `export const useAppState=()=>({hasLoadedWithAnimations:true,isUserSignedIn:true,isUserSignedInEager:true,isCheckingAuth:false,isAccountIdentityPending:false,userId:'fixture-user',userEmail:'alex@example.test',userName:'Alex Morgan',canManageConfiguration:true,canManageUsers:true,signOutAndRefresh:async()=>true});`,
+  config: `export const GRID_HOMEPAGE_ENABLED=true;export const SHOULD_PREFETCH_ALL_LINKS=false;`,
+  paths: `export const PATH_ROOT='/',PATH_ADMIN_MEDIA='/admin/media',PATH_FAVORITES='/favorites',PATH_PROFILE='/profile',PATH_PANELS='/panels',PATH_SETUP='/setup',PATH_ADMIN_SETTINGS='/admin/settings',PATH_ADMIN_INSIGHTS='/admin/insights',PATH_ADMIN_WORKERS='/admin/workers',PATH_ADMIN_USERS='/admin/users';export const getCanonicalAdminMediaPath=()=>PATH_ADMIN_MEDIA;export const isPathAdmin=p=>p.startsWith('/admin');export const isPathFull=p=>p.startsWith('/full');export const isPathGrid=p=>p.startsWith('/grid');export const isPathSignIn=p=>p.startsWith('/sign-in');export const checkPathPrefix=(p,s)=>p===s||p.startsWith(s+'/');`,
+  back: `export const subscribeToHeaderBackChanges=()=>()=>{};export const getHeaderBackSnapshot=()=>location.search.includes('back=1')?'/grid':undefined;export const goBack=()=>{};`,
+  views: `import React from'react';import SwitcherItem from ${JSON.stringify(join(root,'src/components/switcher/SwitcherItem.tsx'))};export default function Views({backControl,currentSelection}){return <div className="flex shrink-0 items-center"><div className="site-header-controls site-header-glass mr-1.5 flex overflow-hidden rounded-md sm:mr-2">{backControl}<SwitcherItem icon={<span>F</span>} ariaLabel="Full" href={currentSelection==='full'?undefined:'/full'} active={currentSelection==='full'} noPadding/><SwitcherItem icon={<span>G</span>} ariaLabel="Grid" onClick={()=>{}} active={currentSelection==='grid'} noPadding/><SwitcherItem icon={<span>S</span>} ariaLabel="Search" onClick={()=>{}} noPadding/><div data-active={currentSelection==='admin'||undefined} data-admin-trigger><SwitcherItem icon={<span>A</span>} ariaLabel="Admin Menu" onClick={()=>{}} active={currentSelection==='admin'} noPadding/></div><SwitcherItem icon={<span>R</span>} ariaLabel="Sort" onClick={()=>{}} noPadding/></div></div>}`,
+  tooltip: `export default function Tooltip({children}){return children}`,
+  toast: `export const toastSuccess=()=>{};export const toastWarning=()=>{};`,
+  retry: `import React from'react';export default function Retry(){return <button>Retry upload</button>}`,
+  error: `import React from'react';export default function Error(){return <button aria-label="Processing error">Details</button>}`,
+  modal: `import React from'react';export default function Modal({onClose}){return <div role="dialog" aria-label="Queue fixture"><button onClick={onClose}>Close queue</button></div>}`,
+  installation: `export async function createProcessorSetupAction(name){return(await fetch('/fixture/setup',{method:'POST',body:JSON.stringify({name})})).json()}export async function processorSetupStatusAction(){return(await fetch('/fixture/setup/status')).json()}`,
+  processing: `import{parseProcessingSettings}from'@/processing/settings-schema';export async function saveProcessingSettingsAction(_,form){const settings=parseProcessingSettings(Object.fromEntries(form));window.__applySettings(settings);return{saved:true}}`,
+  settings: `export async function saveConfigurationAction(revision,updates){const data=await(await fetch('/fixture/github-settings',{method:'POST',body:JSON.stringify({revision,updates})})).json();window.__applyCfg(data.configuration);return data}export async function checkConfigurationConnectionsAction(){return{}}`,
+};
+const bundle = await build({ stdin: { contents: entry, resolveDir: root, loader: 'tsx' }, bundle: true, write: false, platform: 'browser', jsx: 'automatic', tsconfig: join(root, 'tsconfig.json'), plugins: [{ name: 'isolated-fixtures', setup(builder) {
+  builder.onResolve({filter:/.*/},args=>{
+    const p=args.path;let fixture;
+    if(p==='next/navigation')fixture='router';else if(p==='next/link'||/LinkWith(?:Status|IconLoader|LoaderBackground)$/.test(p))fixture='link';
+    else if(p==='@/app/AppState')fixture='state';else if(p==='@/app/path')fixture='paths';
+    else if(p==='@/app/config'||p==='./config'&&args.importer.endsWith('NavClient.tsx'))fixture='config';
+    else if(p==='@/utility/back-navigation')fixture='back';else if(p.endsWith('/AppViewSwitcher'))fixture='views';
+    else if(p.endsWith('/Tooltip'))fixture='tooltip';else if(p==='@/toast')fixture='toast';
+    else if(p.endsWith('/AdminRegistrationRetryButton'))fixture='retry';else if(p.endsWith('/AdminRegistrationErrorButton'))fixture='error';
+    else if(p==='./BackendLogsModal'||p==='./BackendQueueModal')fixture='modal';
+    else if(p==='@/processing/installation-actions')fixture='installation';else if(p==='@/processing/settings-actions')fixture='processing';
+    else if(p==='./actions'&&/[\\/]configuration[\\/]ConfigurationEditor\.tsx$/.test(args.importer))fixture='settings';
+    if(fixture)return{path:fixture,namespace:'fixture'};
+  });
+  builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:fixtures[args.path],loader:'tsx',resolveDir:root}));
+} }] });
+const css = await postcss([tailwind({base:root})]).process(await readFile(join(root,'tailwind.css'),'utf8'),{from:join(root,'tailwind.css')});
+const now=new Date().toISOString(),requests=[];
+const account={id:'22',login:'fixture-administrator-account',enabled:true,worker_limit:2,error:null,checked_at:now,provision_state:'ready',discovery_page:1,backoff_until:null,external_active:0};
+const repository={id:'11',account_id:'22',full_name:account.login+'/a-long-renamed-repository',enabled:true,ready_sha:'a'.repeat(40)};
+const inventory={oauthConfigured:false,accounts:[account],repositories:[repository],servers:[{id:'33333333-3333-4333-8333-333333333333',name:'Ubuntu workstation',online:true,touched_at:now,revoked_at:null},{id:'44444444-4444-4444-8444-444444444444',name:'Windows video processing server',online:false,touched_at:now,revoked_at:null}],runs:[{id:'11111111-1111-4111-8111-111111111111',account_id:'22',repository_name:repository.full_name,state:'in_progress',url:'https://github.com/fixture/repo/actions/runs/123',busy:true,conclusion:null,created_at:now}]};
+const status={configured:true,connected:true,checkedAt:now,pending:3,processing:1,failed:1,storageProvider:'drive',build:'fixture-build',registrationOwner:'worker',registrationQueue:{detected:2,registering:1,error:0,total:3},deletionQueue:{pending:0,processing:0,failed:0},processors:[{processor_id:'fixture-processor',platform:'linux',state:'processing',last_seen_at:now}],activeJobs:[{id:'sample-one',title:'A video with a very long descriptive title that should wrap cleanly on narrow screens',transcode_status:'processing',transcode_error:'Generating mobile-compatible stream: 58%',updated_at:now},{id:'sample-two',title:'Another video',transcode_status:'failed',transcode_error:'Fixture processing failure',updated_at:now}],registrationJobs:[{url:'https://fixture.example.test/upload.mp4',file_name:'new-upload.mp4',status:'registering',extension:'mp4',uploaded_at:now,updated_at:now}]};
+let failRead=false,setupState='waiting';
+const server=createServer(async(req,res)=>{
+ const path=new URL(req.url,'http://fixture').pathname;
+ if(path==='/bundle.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].text)}
+ if(path==='/style.css'){res.setHeader('content-type','text/css');return res.end(css.css)}
+ if(path.startsWith('/api/')||path.startsWith('/fixture/')){
+  res.setHeader('content-type','application/json');let body='';for await(const chunk of req)body+=chunk;
+  if(req.method==='POST')requests.push({path,...JSON.parse(body||'{}')});
+  if(path==='/api/workers'){
+   if(req.method==='POST'){const data=JSON.parse(body);if(data.action==='configure'){account.worker_limit=data.limit;account.enabled=data.enabled}if(data.action==='disconnect'){res.statusCode=409;return res.end(JSON.stringify({error:'Wait for its active runs to finish.'}))}if(data.action==='revoke-server')inventory.servers.find(worker=>worker.id===data.id).revoked_at=now;}
+   else if(failRead){res.statusCode=503;return res.end(JSON.stringify({error:'Temporary inventory outage'}))}
+   return res.end(JSON.stringify(inventory));
   }
-  res.setHeader('content-type', 'text/html');
-  res.end('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body style="display:block;margin:0"><main id="app" style="max-width:1200px;margin:0 auto;padding:16px"></main><script src="/bundle.js"></script></body></html>');
-}).listen(0, '127.0.0.1');
-await once(server, 'listening');
-const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
-console.log('Workers browser started.');
-try {
-  const page = await browser.newPage({ reducedMotion: 'reduce' }), errors = [];
-  page.on('pageerror', error => { errors.push(error.message); console.log('Fixture page error: ' + error.message); });
-  await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  await page.goto(origin);
-  console.log('Workers page opened.');
-  await page.getByRole('tab', { name: 'Accounts' }).click();
-  await page.getByRole('heading', { name: account.login }).waitFor();
-  for (const width of [360, 390, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 950 });
-    await page.waitForTimeout(250);
-    if (await page.evaluate(() => document.documentElement.scrollWidth) !== width) console.log(await page.evaluate(() =>
-      [...document.querySelectorAll('body *')].filter(element => element.getBoundingClientRect().right > innerWidth)
-        .map(element => ({ tag: element.tagName, slot: element.getAttribute('data-slot'), class: element.className,
-          width: element.getBoundingClientRect().width, text: element.textContent.slice(0, 90) })).slice(-12)));
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Workers overflow at ${width}px`);
+  if(path==='/api/processing/status')return res.end(JSON.stringify(status));
+  if(path==='/fixture/setup')return res.end(JSON.stringify({code:'c'.repeat(43),instance:'55555555-5555-4555-8555-555555555555',panel:'https://panel.example.test',expiresAt:new Date(Date.now()+600000).toISOString()}));
+  if(path==='/fixture/setup/status')return res.end(JSON.stringify({state:setupState}));
+  if(path==='/fixture/github-settings'){const{revision,updates}=JSON.parse(body);inventory.oauthConfigured=true;return res.end(JSON.stringify({configuration:{...initial,revision:revision+1,values:{...initial.values,...updates,GITHUB_CLIENT_SECRET:''},configuredSecrets:['GITHUB_CLIENT_SECRET']}}))}
+  return res.end('{}');
+ }
+ res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="en" data-header-glassy="true"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body style="display:block;margin:0"><div id="app"></div><script src="/bundle.js"></script></body></html>');
+}).listen(0,'127.0.0.1');await once(server,'listening');const origin=`http://127.0.0.1:${server.address().port}`;
+const browser=process.env.NILEFRAME_UI_AUDIT_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({channel:'chrome',headless:true});
+try{
+ const page=await browser.newPage({reducedMotion:'reduce',viewport:{width:390,height:950}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.__copied=value}}}));
+ await page.goto(origin+'/admin/workers');await page.getByRole('heading',{name:'Workers',exact:true}).waitFor();await page.getByRole('progressbar').waitFor();
+ for(const width of[320,390,768,1024,1440,1920])for(const theme of['light','dark']){
+  await page.setViewportSize({width,height:950});await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);
+  for(const tab of['Activity','Workers','Configuration']){
+   await page.getByRole('tab',{name:tab,exact:true}).click();await page.waitForTimeout(100);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Horizontal overflow: ${width} ${theme} ${tab}`);
+   const admin=await page.getByRole('navigation',{name:'Administration'}).evaluate(element=>({scroll:element.scrollWidth,width:element.clientWidth,border:getComputedStyle(element).borderBottomWidth}));assert.ok(admin.scroll<=admin.width);assert.equal(admin.border,'0px');
+   if([390,1440].includes(width))await page.screenshot({path:join(output,`${tab.toLowerCase()}-${theme}-${width}.png`),fullPage:true});
   }
-  assert.equal(requests.length, 0, 'Browsing or refreshing inventory must not dispatch workflows');
-  const limit = page.getByRole('spinbutton', { name: account.login + ' maximum workers' });
-  await limit.fill('6'); assert.equal(await page.getByRole('button', { name: 'Save limit', exact: true }).isDisabled(), true);
-  await limit.fill('3'); await page.getByRole('button', { name: 'Save limit', exact: true }).click();
-  await page.getByText('Worker settings updated.', { exact: true }).waitFor();
-  assert.equal(requests.at(-1).limit, 3);
-  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Keep current setup' }).click();
-  assert.equal(requests.length, 1, 'Dismissal must not disconnect an account');
-  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-  await page.getByRole('dialog').getByRole('alert').getByText('Disable this account and wait for its active runs to finish.').waitFor();
-  await page.getByRole('dialog').getByRole('button', { name: 'Keep current setup' }).click();
-  failRead = true; await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await page.getByText('Temporary inventory outage', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: account.login }).isVisible(), true, 'Transient failure must preserve cards');
-  await page.getByRole('tab', { name: 'Configuration', exact: true }).click();
-  await page.getByRole('heading', { name: 'GitHub OAuth App', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Configure GitHub', exact: true }).click();
-  let configurationDialog = page.getByRole('dialog');
-  assert.equal(await configurationDialog.getByLabel('GitHub client secret', { exact: true }).inputValue(), '');
-  await configurationDialog.getByLabel('GitHub client ID', { exact: true }).fill('updated-client');
-  await configurationDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await configurationDialog.waitFor({ state: 'hidden' });
-  assert.equal(await page.evaluate(() => window.__githubSave.GITHUB_CLIENT_ID), 'updated-client');
-  await page.getByRole('button', { name: 'Configure GitHub', exact: true }).click();
-  configurationDialog = page.getByRole('dialog');
-  assert.equal(await configurationDialog.getByLabel('GitHub client ID', { exact: true }).inputValue(), 'updated-client');
-  await page.keyboard.press('Escape');
-  await configurationDialog.waitFor({ state: 'hidden' });
-  await page.getByRole('tab', { name: 'Accounts', exact: true }).click();
-  failRead = false;
-  await page.getByRole('button', { name: 'Reconcile runs', exact: true }).click();
-  await page.getByText('Worker settings updated.', { exact: true }).waitFor();
-  await page.setViewportSize({ width: 390, height: 950 });
-  await mkdir(join(root, 'scratch', 'workers-ui'), { recursive: true });
-  await page.screenshot({ path: join(root, 'scratch', 'workers-ui', 'workers-390.png'), fullPage: true });
-  assert.deepEqual(errors, []);
-  console.log('Workers UI passed five viewport widths, limit validation, safe confirmation, retained cards after API failure and configuration navigation. No workflows were dispatched.');
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+  const positions=await page.evaluate(()=>{const group=document.querySelector('.site-header-controls').getBoundingClientRect(),avatar=document.querySelector('.site-header-avatar').getBoundingClientRect(),slot=document.querySelector('.site-header-avatar-slot').getBoundingClientRect(),arrow=document.querySelector('.site-header-avatar-chevron').getBoundingClientRect();return{groupRight:group.right,avatarLeft:avatar.left,avatarRight:avatar.right,slotRight:slot.right,arrowLeft:arrow.left}});
+  assert.ok(positions.avatarLeft>=positions.groupRight);assert.ok(positions.avatarLeft-positions.groupRight<=24);assert.ok(positions.avatarRight<=width);assert.ok(positions.arrowLeft>=positions.slotRight);
+ }
+ assert.equal(requests.length,0,'Reading pages must not create enrollments, dispatches or changes');
+ await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.setViewportSize({width:390,height:950});
+ const limit=page.getByRole('spinbutton',{name:account.login+' maximum workers'});await limit.fill('6');assert.equal(await page.getByRole('button',{name:'Save limit',exact:true}).isDisabled(),true);await limit.fill('3');await page.getByRole('button',{name:'Save limit',exact:true}).click();await page.getByText('Worker settings updated.',{exact:true}).waitFor();assert.equal(account.worker_limit,3);
+ await page.getByText('Account options',{exact:true}).click();await page.getByRole('button',{name:'Disconnect',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Keep current setup'}).click();assert.equal(requests.length,1);
+ failRead=true;await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByText('Temporary inventory outage',{exact:true}).waitFor();assert.equal(await page.getByRole('heading',{name:account.login,exact:true}).isVisible(),true);failRead=false;
+ await page.getByRole('tab',{name:'Configuration',exact:true}).click();assert.equal(await page.getByLabel('GitHub client ID',{exact:true}).count(),0);
+ const processor=page.locator('section').filter({has:page.getByRole('heading',{name:'Backend processor',exact:true})});await processor.getByRole('button',{name:'Configure',exact:true}).click();
+ let dialog=page.getByRole('dialog');await dialog.getByLabel('GitHub client ID',{exact:true}).fill('fixture-client');await dialog.getByLabel('GitHub client secret',{exact:true}).fill('fixture-secret');await dialog.getByRole('button',{name:'Save changes',exact:true}).click();await dialog.getByRole('button',{name:'Connect account',exact:true}).waitFor();assert.equal(await dialog.getByLabel('GitHub client ID',{exact:true}).count(),0);await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Add worker',exact:true}).click();dialog=page.getByRole('dialog');await dialog.getByRole('tab',{name:'Local / server',exact:true}).click();await dialog.getByLabel('Worker name',{exact:true}).fill('NAS server');await dialog.getByRole('button',{name:'Create setup command',exact:true}).click();await dialog.getByRole('button',{name:'Copy command',exact:true}).waitFor();
+ let command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('-Instance'));assert.ok(!command.includes('BACKEND_PROCESSOR_SHARED_SECRET'));await dialog.getByRole('button',{name:'Ubuntu / Linux',exact:true}).click();command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('sudo bash'));await dialog.getByRole('button',{name:'Copy command',exact:true}).click();assert.equal(await page.evaluate(()=>window.__copied),command);assert.equal(requests.filter(row=>row.path==='/fixture/setup').length,1);
+ setupState='online';await dialog.getByText('Worker connected',{exact:true}).waitFor({timeout:12000});await page.keyboard.press('Escape');
+ await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'Revoke',exact:true}).first().click();await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(requests.filter(row=>row.action==='revoke-server').length,1);
+ await page.getByRole('tab',{name:'Activity',exact:true}).click();await page.getByRole('button',{name:'System details',exact:true}).click();await page.getByRole('dialog').getByRole('heading',{name:'System details',exact:true}).waitFor();assert.equal(await page.getByRole('dialog').getByRole('button',{name:'Recovery scan'}).isVisible(),true);await page.keyboard.press('Escape');
+ await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.evaluate(()=>scrollTo(0,1200));await page.waitForTimeout(100);assert.equal(Math.round(await page.locator('[data-admin-navigation]').evaluate(e=>e.getBoundingClientRect().top)),64);
+ for(const theme of['light','dark']){await page.goto(origin+'/full?back=1');await page.getByRole('heading',{name:'Workers',exact:true}).waitFor();await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);const full=page.locator('[data-switcher-control][aria-label="Full"]');assert.equal(await full.getAttribute('aria-current'),'page');assert.notEqual(await full.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');}
+ assert.deepEqual(errors,[]);console.log('Workers UI passed six widths in both themes, all views, sticky navigation, compact avatar order, configured GitHub visibility, local setup commands, revocation, and selected Full control.');
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

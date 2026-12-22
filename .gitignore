@@ -74,3 +74,5 @@ desktop/dist/
 # Local working notes and conversation exports.
 /scratch/
 /media-panel-chat-export.md
+/public/install/processor-runtime.json
+/public/install/.processor-runtime-*.tmp

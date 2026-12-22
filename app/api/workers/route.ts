@@ -5,6 +5,7 @@ import { discoverRepositories, github, githubToken, repoPath, synchronizeReposit
 import { reconcileManagedWorkers } from '@/processing/github/pool';
 import { ACTIVE_STATES } from '@/processing/github/policy';
 import { after } from 'next/server';
+import { revokeServerProcessor } from '@/processing/server-devices';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -24,6 +25,10 @@ export async function POST(request: Request) {
     const text = await request.text();
     if (text.length > 4096) return json({ error: 'Request is too large.' }, 413);
     const data = JSON.parse(text);
+    if (data.action === 'revoke-server') {
+      await revokeServerProcessor(owner, String(data.id ?? ''));
+      return json(await workerInventory(owner));
+    }
     if (data.action === 'reconcile') {
       await reconcileManagedWorkers();
       return json(await workerInventory(owner));

@@ -1,4 +1,5 @@
 import 'server-only';
+import { serverProcessorInventory } from '../server-devices';
 import { query, withPostgresTransaction } from '@/platforms/postgres';
 import { ensureProcessorDevices } from '@/access/processor-devices';
 import { managedWorkerSchema } from './schema';
@@ -23,7 +24,7 @@ export type ManagedRun = { id: string; account_id: string; repository_id: string
 
 export async function workerInventory(owner: string) {
   await ensureManagedWorkers();
-  const [accounts, repositories, runs, oauth] = await Promise.all([
+  const [accounts, repositories, runs, oauth, servers] = await Promise.all([
     query('SELECT id,login,enabled,worker_limit,error,checked_at,provision_state,discovery_page,backoff_until,external_active FROM nileframe_github_accounts WHERE owner=$1 ORDER BY login', [owner]),
     query(`SELECT r.id,r.account_id,r.full_name,r.branch,r.enabled,r.ready_sha FROM nileframe_github_repositories r
       JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1 ORDER BY r.full_name`, [owner]),
@@ -32,9 +33,10 @@ export async function workerInventory(owner: string) {
       JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1
       ORDER BY r.created_at DESC LIMIT 100`, [owner]),
     githubOAuthSettings(),
+    serverProcessorInventory(owner),
   ]);
   const origin = await managedPanelOrigin(oauth).catch(() => null);
-  return { accounts: accounts.rows, repositories: repositories.rows, runs: runs.rows,
+  return { accounts: accounts.rows, repositories: repositories.rows, runs: runs.rows, servers,
     callbackUrl: origin ? `${origin}/api/workers/github/callback` : null,
     oauthConfigured: Boolean(oauth.clientId && oauth.clientSecret && origin) };
 }

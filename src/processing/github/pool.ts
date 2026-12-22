@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { query, withPostgresTransaction } from '@/platforms/postgres';
 import { getProcessingTransport, processingRequest, supportsProcessorDevices } from '../transport';
 import { ensureManagedWorkers, type Account, type ManagedRun, type SavedRepository } from './store';
-import { github, githubToken, repoPath, GithubRequestError, synchronizeRepository, discoverRepositories } from './client';
+import { github, githubToken, repoPath, GithubRequestError, synchronizeRepository, discoverRepositories, ensureProcessorActions } from './client';
 import { ACTIVE_STATES, availableSlots, WORKFLOW, SOURCE_ID } from './policy';
 import { managedPanelOrigin } from './security';
 import { githubOAuthSettings } from './configuration';
@@ -165,11 +165,25 @@ export async function reconcileAccount(account: Account, dispatchAllowed = true)
       return result;
     });
     let dispatchError: unknown;
+    const readiness = new Map<string, Promise<void>>();
     for (const run of reserved) {
+      try {
+        if (!readiness.has(run.repository_id)) readiness.set(run.repository_id,
+          ensureProcessorActions(token, account.id, run.repository_id, run.repository_name));
+        await readiness.get(run.repository_id);
+      } catch (error) {
+        // No dispatch was attempted, so this reservation is safe to release.
+        await query("UPDATE nileframe_github_runs SET state='rejected',completed_at=now(),conclusion='dispatch_not_attempted' WHERE id=$1 AND state='reserved' AND dispatch_attempted_at IS NULL", [run.id]);
+        dispatchError = error;
+        continue;
+      }
       // Fence before the irreversible network call. A timeout never releases capacity.
       const valid = await query(`UPDATE nileframe_github_runs SET state='uncertain',dispatch_attempted_at=now() WHERE id=$1 AND state='reserved' AND EXISTS(
         SELECT 1 FROM nileframe_github_accounts WHERE id=$2 AND lease_token=$3 AND lease_until>now() AND enabled)
-        RETURNING id`, [run.id, account.id, lease]);
+        AND EXISTS(SELECT 1 FROM nileframe_github_repositories WHERE id=$4 AND account_id=$2 AND enabled AND ready_sha=$5)
+        AND EXISTS(SELECT 1 FROM auth_users u JOIN nileframe_github_accounts a ON a.owner=u.id
+          WHERE a.id=$2 AND u.status='active' AND u.role IN ('admin','superadmin'))
+        RETURNING id`, [run.id, account.id, lease, run.repository_id, run.sha]);
       if (!valid.rowCount) {
         await query('UPDATE nileframe_github_runs SET state=\'rejected\',completed_at=now() WHERE id=$1 AND github_run_id IS NULL AND state IN (\'reserved\',\'draining\')', [run.id]);
         continue;

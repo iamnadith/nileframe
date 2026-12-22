@@ -1,27 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import clsx from 'clsx/lite';
-import {
-  FiActivity,
-  FiCheckCircle,
-  FiClock,
-  FiFileText,
-  FiHardDrive,
-  FiList,
-  FiRefreshCw,
-  FiServer,
-  FiTrash2,
-} from 'react-icons/fi';
-import ScoreCard from '@/components/ScoreCard';
-import ScoreCardContainer from '@/components/ScoreCardContainer';
-import ScoreCardRow from '@/components/ScoreCardRow';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { FileText, List, Loader2, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Separator } from '@/components/ui/separator';
+import { Progress } from '@/components/ui/progress';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Empty, EmptyDescription } from '@/components/ui/empty';
+import WorkerSection from '../workers/WorkerSection';
 import BackendLogsModal from './BackendLogsModal';
 import BackendQueueModal from './BackendQueueModal';
 import AdminRegistrationRetryButton from '../AdminRegistrationRetryButton';
 import AdminRegistrationErrorButton from '../AdminRegistrationErrorButton';
 import { toastSuccess, toastWarning } from '@/toast';
-import LoaderButton from '@/components/primitives/LoaderButton';
 import { reloadPreservingShuffle } from '@/media/sort/reload';
 import {
   INITIAL_BACKEND_STATUS_STATE,
@@ -46,11 +39,21 @@ const getProcessingProgress = (note?: string) => {
   };
 };
 
-const metric = (label: string, value: number, tone?: string) =>
-  <div className="min-w-20 space-y-0.5">
-    <div className={clsx('text-xl font-medium text-main', tone)}>{value}</div>
-    <div className="text-xs uppercase tracking-wide text-dim">{label}</div>
+function WorkloadRow({ title, description, values, action }: {
+  title: string; description: string; values: [string, number | undefined][]; action?: ReactNode;
+}) {
+  return <div className="flex flex-col gap-4 py-5 first:pt-0 last:pb-0">
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-1"><h3 className="text-sm font-medium">{title}</h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{description}</p></div>
+      {action}
+    </div>
+    <dl className="grid grid-cols-3 gap-3">{values.map(([label, value]) => <div key={label} className="flex min-w-0 flex-col gap-1">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-xl font-medium tabular-nums">{value ?? '-'}</dd>
+    </div>)}</dl>
   </div>;
+}
 
 export default function BackendStats({
   initialStatus,
@@ -63,6 +66,7 @@ export default function BackendStats({
       : INITIAL_BACKEND_STATUS_STATE,
   );
   const [isLogsOpen, setIsLogsOpen] = useState(false);
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isRecoveryRunning, setIsRecoveryRunning] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState<string>();
   const [retryingFailedType, setRetryingFailedType] = useState<'processing' | 'registration'>();
@@ -274,303 +278,129 @@ export default function BackendStats({
     }
   };
 
-  return <ScoreCardContainer>
-    <ScoreCard title="Backend Orchestrator">
-      <ScoreCardRow
-        icon={<span className={clsx(
-          'mt-1 block size-2.5 rounded-full',
-          isConnected
-            ? 'bg-green-500'
-            : isTransient
-              ? 'bg-amber-500'
-              : latest ? 'bg-red-500' : 'bg-gray-400',
-        )} />}
-        content={<div className="space-y-0.5">
-          <div className="font-medium">{connectionText}</div>
-          {isTransient && <div className="text-xs text-amber-600 dark:text-amber-400">
-            Keeping the last confirmed snapshot while automatic retry continues
-          </div>}
-        </div>}
-      />
-      <ScoreCardRow
-        icon={<FiHardDrive size={17} />}
-        content={<div className="flex flex-wrap gap-x-5 gap-y-1">
-          <span>Storage: {snapshot?.storageProvider || 'unknown'}</span>
-          <span>Build: {snapshot?.build || 'unknown'}</span>
-        </div>}
-      />
-      <ScoreCardRow
-        icon={<FiClock size={17} />}
-        content={<div className="flex w-full flex-wrap items-center justify-between gap-3">
-          <span>Last successful check: {formatDate(
-            statusState.lastConnected?.checkedAt,
-          )}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="button flex shrink-0 items-center gap-1.5 px-2 py-1 text-xs normal-case tracking-normal"
-              onClick={() => setIsLogsOpen(true)}
-            >
-              <FiFileText size={14} />
-              View logs
-            </button>
-            <button
-              type="button"
-              className="button flex shrink-0 items-center gap-1.5 px-2 py-1 text-xs normal-case tracking-normal"
-              onClick={() => void runRecoveryScan()}
-              disabled={isRecoveryRunning}
-            >
-              <FiRefreshCw
-                size={14}
-                className={isRecoveryRunning ? 'animate-spin' : undefined}
-              />
-              {isRecoveryRunning ? 'Queueing…' : 'Recovery scan'}
-            </button>
-          </div>
-          {recoveryMessage && <div className="basis-full text-xs text-dim">
-            {recoveryMessage}
-          </div>}
-        </div>}
-      />
-    </ScoreCard>
+  const hasMetrics = Boolean(snapshot && (typeof snapshot.pending === 'number' || snapshot.registrationQueue));
+  const totals = hasMetrics ? [
+    ['In progress', (snapshot?.processing || 0) + (registrationQueue.registering || 0) + (deletionQueue.processing || 0)],
+    ['Queued', (snapshot?.pending || 0) + (registrationQueue.detected || 0) + (deletionQueue.pending || 0)],
+    ['Need attention', (snapshot?.failed || 0) + (registrationQueue.error || 0) + (deletionQueue.failed || 0)],
+  ] as const : [['In progress', undefined], ['Queued', undefined], ['Need attention', undefined]] as const;
 
-    <ScoreCard title="System workload">
-      <ScoreCardRow
-        icon={<FiActivity size={17} />}
-        content={<div className="w-full space-y-2 py-1">
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs font-medium uppercase tracking-wide text-dim">
-              Media processing
-            </div>
-            {snapshot?.failed ? <LoaderButton
-              className="button shrink-0 px-2 py-1 text-xs"
-              hideText="never"
-              isLoading={retryingFailedType === 'processing'}
-              onClick={() => void retryAllFailed('processing')}
-            >Retry all</LoaderButton> : null}
-          </div>
-          <div className="flex flex-wrap items-end gap-6">
-            {metric('Pending', snapshot?.pending || 0)}
-            {metric('Processing', snapshot?.processing || 0)}
-            {metric('Failed', snapshot?.failed || 0, 'text-red-600')}
-          </div>
-        </div>}
-      />
-      <ScoreCardRow
-        icon={<FiHardDrive size={17} />}
-        content={<div className="w-full space-y-2 py-1">
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs font-medium uppercase tracking-wide text-dim">
-              Registration intake
-            </div>
-            {registrationQueue.error ? <button
-              type="button"
-              className="button shrink-0 px-2 py-1 text-xs"
-              disabled={Boolean(retryingFailedType)}
-              onClick={() => void retryAllFailed('registration')}
-            >{retryingFailedType === 'registration' ? 'Retrying…' : 'Retry all'}</button> : null}
-          </div>
-          <div className="flex flex-wrap items-end gap-6">
-            {metric('Detected', registrationQueue.detected || 0)}
-            {metric(
-              'Registering',
-              registrationQueue.registering || 0,
-              'text-amber-600',
-            )}
-            {metric(
-              'Failed',
-              registrationQueue.error || 0,
-              'text-red-600',
-            )}
-          </div>
-        </div>}
-      />
-      <ScoreCardRow
-        icon={<FiTrash2 size={17} />}
-        content={<div className="w-full space-y-2 py-1">
-          <div className="text-xs font-medium uppercase tracking-wide text-dim">
-            Deletion cleanup
-          </div>
-          <div className="flex flex-wrap gap-6">
-            {metric('Pending', deletionQueue.pending || 0)}
-            {metric('Deleting', deletionQueue.processing || 0)}
-            {metric('Failed', deletionQueue.failed || 0, 'text-red-600')}
-          </div>
-        </div>}
-      />
-      <ScoreCardRow
-        icon={<FiActivity size={17} />}
-        content={<div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <span>Registration owner: {registrationOwnerLabel}</span>
-          {latest?.processorOnlyRegistration &&
-            <span className="rounded-md bg-dim px-1.5 py-0.5 text-xs uppercase">
-              Processor-only enabled
-            </span>}
-        </div>}
-      />
-    </ScoreCard>
-
-    {hasRegistrationQueue && <ScoreCard title={<div className="flex w-full items-center justify-between gap-3">
-      <span>Registration activity</span>
-      <button
-        type="button"
-        className="button flex shrink-0 items-center gap-1.5 px-2 py-1 text-xs normal-case tracking-normal"
-        onClick={() => setQueueModal('registration')}
-      >
-        <FiList size={14} />
-        View all
-      </button>
-    </div>}>
-      {registrationPreviewJobs.length === 0
-        ? <ScoreCardRow
-          icon={<FiCheckCircle size={17} />}
-          content="No files are currently waiting for registration"
-        />
-        : registrationPreviewJobs.map((job, index) => {
-          const name = job.title || job.original_file_name || job.file_name ||
-            'Unnamed upload';
-          const status = job.status || 'detected';
-          return <ScoreCardRow
-            key={job.url || `${name}-${index}`}
-            icon={<FiHardDrive size={17} className={clsx(
-              status === 'registering' && 'text-amber-500',
-              status === 'error' && 'text-red-500',
-            )} />}
-            content={<div className="min-w-0 space-y-1">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 flex-1 truncate" title={name}>
-                  {name}
-                </span>
-                <span className={clsx(
-                  'shrink-0 rounded-md px-1.5 py-0.5 text-xs uppercase',
-                  status === 'registering'
-                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-                    : status === 'error'
-                      ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300'
-                      : 'bg-dim text-dim',
-                )}>
-                  {status}
-                </span>
-                {status === 'error' && job.url &&
-                  <AdminRegistrationRetryButton
-                    url={job.url}
-                    sourceUrl={job.source_url}
-                    originalFileName={job.original_file_name || job.file_name}
-                    title={job.title}
-                  />}
-              </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-dim">
-                {job.extension && <span>{job.extension.toUpperCase()}</span>}
-                {job.media_id && <span>Media: {job.media_id}</span>}
-                <span>Uploaded: {formatDate(job.uploaded_at)}</span>
-                <span>Updated: {formatDate(job.updated_at)}</span>
-              </div>
-              {job.error_message &&
-                <div className="break-words text-xs text-red-600 dark:text-red-400">
-                  {job.error_message}
-                </div>}
-            </div>}
-          />;
-        })}
-    </ScoreCard>}
-
-    <ScoreCard title="Processor workers">
-      <ScoreCardRow icon={<FiServer size={17} />} content={processorSummary} />
-      {processors.map((processor, index) => <ScoreCardRow
-        key={processor.processor_id || index}
-        icon={<FiCheckCircle size={17} className="text-green-500" />}
-        content={<div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium">
-              {processor.processor_id || 'Unnamed processor'}
-            </span>
-            <span className="rounded-md bg-dim px-1.5 py-0.5 text-xs uppercase">
-              {processor.state || 'idle'}
-            </span>
-          </div>
-          <div className="text-xs text-dim">
-            {processor.platform || 'Unknown platform'} · Last heartbeat{' '}
-            {formatDate(processor.last_seen_at)}
-          </div>
-        </div>}
-      />)}
-    </ScoreCard>
-
-    {hasProcessingQueue && <ScoreCard title={<div className="flex w-full items-center justify-between gap-3">
-      <span>Media processing activity</span>
-      <button
-        type="button"
-        className="button flex shrink-0 items-center gap-1.5 px-2 py-1 text-xs normal-case tracking-normal"
-        onClick={() => setQueueModal('processing')}
-      >
-        <FiList size={14} />
-        View all
-      </button>
-    </div>}>
-      {processingPreviewJobs.length === 0
-        ? <ScoreCardRow
-          icon={<FiCheckCircle size={17} />}
-          content="No media is currently waiting for processing"
-        />
-        : processingPreviewJobs.map((job, index) => {
-          const status = (job.transcode_status || 'unknown').toLowerCase();
-          const showError = ['failed', 'error', 'missing'].includes(status) &&
-            Boolean(job.transcode_error) &&
-            !getProcessingProgress(job.transcode_error);
-          return <ScoreCardRow
-          key={job.id || index}
-          icon={<FiActivity size={17} />}
-          content={<div className="flex min-w-0 items-start gap-3">
-            <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">
-                {job.title || job.id || 'Untitled job'}
-              </span>
-              <span className="shrink-0 rounded-md bg-dim px-1.5 py-0.5 text-xs uppercase">
-                {job.transcode_status || 'unknown'}
-              </span>
-            </div>
-            {(() => {
+  return <div className="flex min-w-0 flex-col">
+    <dl className="grid grid-cols-3 gap-3 py-7 sm:py-8" aria-label="Workload summary">
+      {totals.map(([label, value]) => <div key={label} className="flex min-w-0 flex-col gap-2">
+        <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
+        <dd className="text-3xl font-medium tracking-tight tabular-nums sm:text-4xl">{value ?? '-'}</dd>
+      </div>)}
+    </dl>
+    <div className="flex flex-wrap items-center justify-between gap-3 pb-6">
+      <Badge variant={isConnected ? 'secondary' : !latest || isTransient || latest.storedSnapshot ? 'outline' : 'destructive'}>{isConnected ? 'Connected' : !latest ? 'Checking' : isTransient ? 'Reconnecting' : latest.storedSnapshot ? 'Last snapshot' : 'Offline'}</Badge>
+      <Button variant="ghost" size="sm" onClick={() => setIsDetailsOpen(true)}>System details</Button>
+    </div>
+    {hasProcessingQueue && <>
+      <Separator />
+      <WorkerSection title="Processing" action={<Button variant="ghost" size="sm" onClick={() => setQueueModal('processing')}><List data-icon="inline-start" />View all</Button>}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {processingPreviewJobs.length === 0 ? <Empty><EmptyDescription>No media is waiting for processing.</EmptyDescription></Empty>
+            : <ul className="flex min-w-0 flex-col divide-y divide-border">{processingPreviewJobs.map((job, index) => {
               const progress = getProcessingProgress(job.transcode_error);
-              if (!progress) { return null; }
-              return <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-3 text-xs text-dim">
-                  <span className="truncate">{progress.stage}</span>
-                  <span className="shrink-0 tabular-nums">{progress.percent}%</span>
+              const failed = ['failed', 'error', 'missing'].includes((job.transcode_status || '').toLowerCase());
+              return <li key={job.id || index} className="flex min-w-0 items-start gap-3 py-4 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{job.title || job.id || 'Untitled job'}</h3><Badge variant={failed ? 'destructive' : 'secondary'}>{job.transcode_status || 'unknown'}</Badge></div>
+                  {progress && <div className="flex flex-col gap-2"><div className="flex items-start justify-between gap-3 text-xs text-muted-foreground"><span className="min-w-0 break-words">{progress.stage}</span><span className="shrink-0 tabular-nums">{progress.percent}%</span></div>
+                    <Progress value={progress.percent} aria-label={`${progress.stage} progress`} />
+                  </div>}
                 </div>
-                <div
-                  className="h-1.5 overflow-hidden rounded-full bg-dim"
-                  role="progressbar"
-                  aria-label={`${progress.stage} progress`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={progress.percent}
-                >
-                  <div
-                    className="h-full rounded-full bg-blue-600 transition-[width] duration-500 dark:bg-blue-400"
-                    style={{ width: `${progress.percent}%` }}
-                  />
+                {failed && job.transcode_error && !progress && <AdminRegistrationErrorButton title={job.title || job.id || 'Processing error'} errorMessage={job.transcode_error} dialogTitle="Processing error" />}
+              </li>;
+            })}</ul>}
+        </div>
+      </WorkerSection>
+    </>}
+    {hasRegistrationQueue && <>
+      <Separator />
+      <WorkerSection title="Registration" action={<Button variant="ghost" size="sm" onClick={() => setQueueModal('registration')}><List data-icon="inline-start" />View all</Button>}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {registrationPreviewJobs.length === 0 ? <Empty><EmptyDescription>No files are waiting for registration.</EmptyDescription></Empty>
+            : <ul className="flex min-w-0 flex-col divide-y divide-border">{registrationPreviewJobs.map((job, index) => {
+              const name = job.title || job.original_file_name || job.file_name || 'Unnamed upload';
+              return <li key={job.url || `${name}-${index}`} className="flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{name}</h3>
+                  <div className="flex items-center gap-2"><Badge variant={job.status === 'error' ? 'destructive' : 'secondary'}>{job.status || 'detected'}</Badge>
+                    {job.status === 'error' && job.url && <AdminRegistrationRetryButton url={job.url} sourceUrl={job.source_url} originalFileName={job.original_file_name || job.file_name} title={job.title} />}
+                  </div>
                 </div>
-              </div>;
-            })()}
-            <div className="text-xs text-dim">
-              Updated: {formatDate(job.updated_at)}
-            </div>
-            </div>
-            {showError && <AdminRegistrationErrorButton
-              title={job.title || job.id || 'Processing error'}
-              errorMessage={job.transcode_error as string}
-              dialogTitle="Processing error"
-            />}
-          </div>}
-        />;
-        })}
-    </ScoreCard>}
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {job.extension && <span>{job.extension.toUpperCase()}</span>}{job.media_id && <span>Media {job.media_id}</span>}
 
+                </div>
+                {job.error_message && <p className="break-words text-xs text-destructive">{job.error_message}</p>}
+              </li>;
+            })}</ul>}
+        </div>
+      </WorkerSection>
+    </>}
+    <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader><DialogTitle>System details</DialogTitle><DialogDescription>Connection, workload and recovery tools.</DialogDescription></DialogHeader>
+    <Separator />
+    <WorkerSection title="System status" description="Connection, storage and the latest confirmed activity.">
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={isConnected ? 'default' : isTransient || !latest || latest.storedSnapshot ? 'secondary' : 'destructive'}>
+            {isConnected ? 'Connected' : isTransient ? 'Reconnecting' : latest?.storedSnapshot ? 'Last snapshot' : !latest ? 'Checking' : !isConfigured ? 'Not configured' : 'Offline'}
+          </Badge>
+          <p className="min-w-0 break-words text-xs text-muted-foreground">{connectionText}</p>
+        </div>
+        {isTransient && <Alert><AlertDescription>Showing the last confirmed snapshot while the connection retries.</AlertDescription></Alert>}
+        <dl className="grid grid-cols-2 gap-x-5 gap-y-4 text-sm">
+          <div className="flex flex-col gap-1"><dt className="text-xs text-muted-foreground">Storage</dt><dd>{snapshot?.storageProvider || 'Not available'}</dd></div>
+          <div className="flex min-w-0 flex-col gap-1"><dt className="text-xs text-muted-foreground">Worker build</dt><dd className="break-all">{snapshot?.build || 'Not available'}</dd></div>
+          <div className="col-span-2 flex flex-col gap-1"><dt className="text-xs text-muted-foreground">Last successful check</dt><dd>{formatDate(statusState.lastConnected?.checkedAt)}</dd></div>
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => { setIsDetailsOpen(false); setIsLogsOpen(true); }}><FileText data-icon="inline-start" />View logs</Button>
+          <Button variant="ghost" size="sm" onClick={() => void runRecoveryScan()} disabled={isRecoveryRunning}>
+            {isRecoveryRunning ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <RefreshCw data-icon="inline-start" />}
+            Recovery scan
+          </Button>
+        </div>
+        {recoveryMessage && <p role="status" className="text-sm text-muted-foreground">{recoveryMessage}</p>}
+      </div>
+    </WorkerSection>
+    <Separator />
+    <WorkerSection title="Workload" description="Jobs waiting, running or needing your attention.">
+      <div className="flex flex-col">
+        <WorkloadRow title="Media processing" description="Video conversions, posters and previews."
+          values={[["Pending", snapshot?.pending], ["Processing", snapshot?.processing], ["Failed", snapshot?.failed]]}
+          action={Boolean(snapshot?.failed) && <Button variant="outline" size="sm" disabled={Boolean(retryingFailedType)} onClick={() => void retryAllFailed('processing')}>
+            {retryingFailedType === 'processing' && <Loader2 data-icon="inline-start" className="animate-spin" />}Retry all
+          </Button>} />
+        <Separator />
+        <WorkloadRow title="Registration intake" description={registrationOwnerLabel}
+          values={[["Detected", snapshot ? registrationQueue.detected || 0 : undefined], ["Registering", snapshot ? registrationQueue.registering || 0 : undefined], ["Failed", snapshot ? registrationQueue.error || 0 : undefined]]}
+          action={Boolean(registrationQueue.error) && <Button variant="outline" size="sm" disabled={Boolean(retryingFailedType)} onClick={() => void retryAllFailed('registration')}>
+            {retryingFailedType === 'registration' && <Loader2 data-icon="inline-start" className="animate-spin" />}Retry all
+          </Button>} />
+        {latest?.processorOnlyRegistration && <Badge variant="secondary" className="mb-5">Processor-only registration</Badge>}
+        <Separator />
+        <WorkloadRow title="Storage cleanup" description="Files queued for deletion and cleanup."
+          values={[["Pending", snapshot ? deletionQueue.pending || 0 : undefined], ["Deleting", snapshot ? deletionQueue.processing || 0 : undefined], ["Failed", snapshot ? deletionQueue.failed || 0 : undefined]]} />
+      </div>
+    </WorkerSection>
+    <Separator />
+    <WorkerSection title="Processors" description="Dedicated workers and their latest heartbeats.">
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">{processorSummary}</p>
+        {processors.length > 0 && <ul className="flex min-w-0 flex-col divide-y divide-border">{processors.map((processor, index) => <li key={processor.processor_id || index} className="flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-all text-sm font-medium">{processor.processor_id || 'Unnamed processor'}</h3><Badge variant="secondary">{processor.state || 'idle'}</Badge></div>
+          <p className="text-xs leading-relaxed text-muted-foreground">{processor.platform || 'Unknown platform'} - Last heartbeat {formatDate(processor.last_seen_at)}</p>
+        </li>)}</ul>}
+      </div>
+    </WorkerSection>
+      </DialogContent>
+    </Dialog>
     {isLogsOpen && <BackendLogsModal onClose={() => setIsLogsOpen(false)} />}
-    {queueModal && <BackendQueueModal
-      type={queueModal}
-      onClose={() => setQueueModal(undefined)}
-    />}
-  </ScoreCardContainer>;
+    {queueModal && <BackendQueueModal type={queueModal} onClose={() => setQueueModal(undefined)} />}
+  </div>;
 }

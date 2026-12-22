@@ -2,7 +2,7 @@
 import { GET, POST } from '../../../app/api/v1/processor/[...operation]/route';
 const id = '11111111-1111-4111-8111-111111111111';
 let mockManaged: { id: string; owner: string; managed: true; mayClaim: boolean } | null;
-let mockDesktop: { id: string; owner: string } | null;
+let mockDesktop: { id: string; owner: string; kind?: string } | null;
 let mockSourceUrl = 'https://storage.example.test/assigned.mp4';
 const mockForward = jest.fn(async (_transport: unknown, path: string, _init: RequestInit) => Response.json(
   path.startsWith('/jobs/config') ? { claimLimit: 3, processorRegistrationEnabled: true } : { ok: true }));
@@ -76,4 +76,30 @@ it('accepts decoded artifacts for an encoded source URL without allowing another
     const path = 'jobs/storage/status?key=' + encodeURIComponent(key);
     expect((await GET(request(path, 'GET', 'assigned-media'), context(path))).status).toBe(403);
   }
+});
+
+it('lets enrolled servers use the panel queue without desktop-only registration overrides', async () => {
+  mockManaged = null; mockDesktop = { id, owner: 'fixture-owner', kind: 'server' };
+  const response = await GET(request('jobs/config'), context('jobs/config'));
+  expect(await response.json()).toMatchObject({ claimLimit: 1, processorRegistrationEnabled: true, processorId: id });
+  expect(new Headers(mockForward.mock.calls[0][2].headers).get('x-panel-managed-processor')).toBe('1');
+  expect((await POST(request('registration/jobs/run', 'POST'), context('registration/jobs/run'))).status).toBe(200);
+});
+
+it('retains exact job and artifact ownership for a server processor', async () => {
+  mockManaged = null; mockDesktop = { id, owner: 'fixture-owner', kind: 'server' };
+  expect((await POST(request('jobs/complete', 'POST', 'another-media'), context('jobs/complete'))).status).toBe(403);
+  expect((await GET(request('jobs/storage/status?key=another-stream.mp4', 'GET', 'assigned-media'), context('jobs/storage/status'))).status).toBe(403);
+});
+
+it('does not let a desktop impersonate a panel-wide server using request headers', async () => {
+  mockManaged = null; mockDesktop = { id, owner: 'fixture-owner', kind: 'desktop' };
+  const forged = request('registration/jobs/run', 'POST'); forged.headers.set('x-panel-managed-processor', '1');
+  expect((await POST(forged, context('registration/jobs/run'))).status).toBe(403);
+});
+
+it('identifies server heartbeats without labelling them as desktop clients', async () => {
+  mockManaged = null; mockDesktop = { id, owner: 'fixture-owner', kind: 'server' };
+  expect((await POST(request('processors/heartbeat', 'POST'), context('processors/heartbeat'))).status).toBe(200);
+  expect(JSON.parse(String(mockForward.mock.calls[0][2].body))).toMatchObject({ processorId: id, platform: 'self-hosted' });
 });

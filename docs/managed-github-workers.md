@@ -4,7 +4,7 @@ The Media Panel now has **Workers** at `/admin/workers`. The old `/admin/stats` 
 
 ## Configuration
 
-Open **Workers / Configuration / Configure GitHub**, or **Settings / GitHub workers**. Enter the OAuth App client ID and client secret, then save. This uses the same masked, revision-checked, database-backed editor as Google and SMS. Blank secret fields preserve the saved secret; explicit removal stays removed after restarting. Changes apply at runtime without a restart or rebuild.
+Enable **Workers / Configuration / Backend processor**, then open **Configure / GitHub**. Enter the OAuth App client ID and client secret, then save. Once configured, this view shows Connect account; credentials remain editable under the processor's Advanced options. This uses the same masked, revision-checked, database-backed editor as Google and SMS. Blank secret fields preserve the saved secret; explicit removal stays removed after restarting. Changes apply at runtime without a restart or rebuild.
 
 Workers reuse the existing **Panel URL** from Settings. There is no separate worker panel URL. The form displays the exact authorization callback to copy into your GitHub OAuth App.
 
@@ -34,7 +34,7 @@ Builds initialize configuration but never start background processing, Dashboard
 
 ## Account and repository setup
 
-1. Sign in as a verified local administrator and open Workers / Accounts.
+1. Sign in as a verified local administrator and open Workers / Workers or Add worker.
 2. Connect a GitHub account. Its encrypted authorization belongs to that local administrator. A GitHub user ID can only be connected once; another local administrator cannot silently take it over.
 3. Setup discovers owned compatible repositories in resumable pages of 20. Repository IDs and fork source/parent IDs survive renames. Independent copies can identify themselves through the versioned `.nileframe-project.json` marker.
 4. If completed discovery finds no compatible repository, setup forks the **full `iamnadith/nileframe` project**, immutable source ID `1331389790`. It does not create a separate worker repository. A single first-time match is selected automatically. Multiple matches remain visible for explicit selection; subsequent scans preserve selection.
@@ -47,6 +47,22 @@ Synchronization updates only `.github/workflows/managed-processor.yml`, `.nilefr
 For a single Next.js server, turn off **Separate backend orchestrator** under Workers / Configuration after configuring panel storage. Existing separate orchestrators can remain selected. Managed GitHub processors connect through the panel API without a manually shared processor secret.
 
 A separate deployed orchestrator must advertise `managedProcessorProtocol: 1`; update it alongside the panel. The panel-local orchestrator uses the current implementation automatically. Existing desktop enrollment and manually configured processor workflows remain supported.
+
+## Local and server processors
+
+In **Add worker / Local / server**, name the worker and create a setup command. Run the Windows command in an administrator PowerShell on Windows x64, or the Linux command with sudo on an x64/arm64 systemd host. The host needs outbound HTTPS access to the panel, storage, nodejs.org, npm and the native FFmpeg package downloads. The scripts install a private Node 22 runtime, fetch this panel build's processor runtime and register an automatic startup task/service. GitHub and multiple server instances can run together, including multiple instances on one machine.
+
+Setup commands expire after ten minutes. The installer generates its own permanent credential and sends it with the one-time code and exact instance ID; only hashes are stored in PostgreSQL. Repeating a successful command repairs that same installation and retains its identity. A lost enrollment response is retryable with the saved credential. Commands contain no shared processor secret. Treat an unused command as a temporary credential and do not share it.
+
+Workers initiate every connection, so NAT, changing IP addresses and the absence of a public server IP require no special routing. Active credentials have a rolling 90-day lifetime. Authorization checks the enrolling administrator's current active status and role on every request. Revoke a worker in the Workers view to stop its access; unfinished assignments recover through the normal queue lease. Revoked services stop without a restart loop.
+
+Windows uses a Local Service startup task with private data under `%ProgramData%/NileframeProcessors`. Linux uses a dedicated unprivileged service account per instance and data under `/opt/nileframe-processors`. Logs rotate at 5 MB across three files. Native service setup requires administrator/root access; processing runs without those privileges. This installation is separate from the desktop app and does not require Dashboard synchronization.
+
+## Disabled GitHub Actions
+
+Before dispatching a new managed run, the panel verifies immutable repository ownership, enables disabled repository Actions and re-enables only its managed workflow when GitHub reports a disabled fork, inactivity or manual state. Repository action allowlists and SHA-pinning settings are preserved. The panel's own paused accounts/repositories remain paused. A failed preflight releases only reservations that have never attempted dispatch; ambiguous dispatch timeouts still retain their capacity fence.
+
+The connected account must have permission to make these changes. Organization policy, revoked OAuth scopes, billing restrictions and unavailable/deleted workflows remain visible errors with retry backoff; the panel does not change organization policy or billing.
 
 ## Capacity, identity and recovery
 

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import AdminInfoPage from '@/admin/AdminInfoPage';
+import AppGrid from '@/components/AppGrid';
+import AdminInfoContentReady from '@/admin/AdminInfoContentReady';
 import WorkersConsole from '@/admin/workers/WorkersConsole';
 import ProcessingConfigurationForm from '@/admin/config/ProcessingConfigurationForm';
 import { getLatestBackendStatusSnapshot } from '@/admin/stats/backend-status-store';
@@ -10,26 +11,27 @@ import { isVerifiedSession } from '@/auth/session';
 import { hasCapability } from '@/auth/permissions';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { configurationView } from '@/configuration/server';
-import GithubConfiguration from '@/admin/workers/GithubConfiguration';
 
 export default async function WorkersPage({ searchParams }: { searchParams: Promise<{ github?: string }> }) {
   const session = await auth();
   if (!isVerifiedSession(session) || !hasCapability(session.user.role, 'manage-integrations')) redirect('/access-denied');
   const canConfigure = hasCapability(session.user.role, 'manage-configuration');
   const [initialStatus, settings, connection, configuration] = await Promise.all([
-    getLatestBackendStatusSnapshot().catch(() => undefined), canConfigure ? getProcessingSettings().catch(() => undefined) : undefined,
+    getLatestBackendStatusSnapshot().catch(() => undefined), getProcessingSettings().catch(() => undefined),
     canConfigure ? getProcessingConnectionSettingsResolution().catch(() => undefined) : undefined,
     canConfigure ? configurationView().catch(() => undefined) : undefined,
   ]);
-  return <AdminInfoPage><WorkersConsole initialStatus={initialStatus} authorizationResult={(await searchParams).github}
+  return <AppGrid contentMain={<main className="mx-auto w-full min-w-0 max-w-4xl px-1 pb-12 pt-5 text-foreground sm:pt-8">
+    <WorkersConsole initialStatus={initialStatus} authorizationResult={(await searchParams).github}
     configurationRevision={configuration?.revision}
+    processingEnabled={settings?.videoProcessingEnabled === true} githubConfiguration={configuration}
     configuration={canConfigure ? <div className="flex flex-col gap-6">
-      {configuration && <GithubConfiguration key={configuration.revision} initial={configuration} />}
-      {settings && connection ? <ProcessingConfigurationForm settings={settings} connectionSettings={{
+      {settings && connection ? <ProcessingConfigurationForm settings={settings} githubConfiguration={configuration} connectionSettings={{
       orchestratorBaseUrl: connection.stored.orchestratorBaseUrl ?? connection.effective.orchestratorBaseUrl,
       hasOrchestratorSecret: Boolean(connection.effective.orchestratorSharedSecret),
       hasProcessorSecret: Boolean(connection.effective.processorSharedSecret), usingEnvironmentFallback: connection.usingEnvironmentFallback,
     }} /> : <Alert><AlertDescription>Worker configuration could not be loaded. Reload this page to try again.</AlertDescription></Alert>}
-      {!configuration && <Alert><AlertDescription>GitHub configuration could not be loaded. Reload this page to try again.</AlertDescription></Alert>}
-    </div> : undefined} /></AdminInfoPage>;
+    </div> : undefined} />
+    <AdminInfoContentReady />
+  </main>} />;
 }

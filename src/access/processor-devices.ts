@@ -23,7 +23,7 @@ export async function registerProcessorDevice(owner: string, name: string) {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), 5)', [owner]);
     const active = await client.query<{ count: number }>(`
       SELECT count(*)::int AS count FROM nileframe_processor_devices
-      WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now() AND touched_at>now()-interval '2 minutes'
+      WHERE owner=$1 AND kind='desktop' AND revoked_at IS NULL AND expires_at>now() AND touched_at>now()-interval '2 minutes'
     `, [owner]);
     if (active.rows[0].count >= 5) return false;
     await client.query(`
@@ -45,13 +45,22 @@ export async function revokeProcessorDevice(owner: string, id: string) {
 export async function authenticateProcessorDevice(credential: string) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(credential)) return null;
   await ensureProcessorDevices();
-  const { rows } = await query<{ id: string; owner: string }>(`
-    UPDATE nileframe_processor_devices d SET touched_at=now()
-    FROM auth_users u, nileframe_connector_settings s
-    WHERE d.owner=u.id AND s.id AND s.sync_enabled
+  const service = await query<{ id: string; owner: string; kind: string }>(`
+    UPDATE nileframe_processor_devices d SET touched_at=now(),expires_at=now()+interval '90 days'
+    FROM auth_users u WHERE d.owner=u.id AND d.kind='server'
       AND u.status='active' AND u.role IN ('admin','superadmin')
       AND d.credential_hash=$1 AND d.expires_at>now() AND d.revoked_at IS NULL
-    RETURNING d.id, d.owner
+    RETURNING d.id,d.owner,d.kind
+  `, [digest(credential)]);
+  if (service.rows[0]) return service.rows[0];
+  if (!(await query("SELECT to_regclass('nileframe_connector_settings') AS name")).rows[0]?.name) return null;
+  const { rows } = await query<{ id: string; owner: string; kind: string }>(`
+    UPDATE nileframe_processor_devices d SET touched_at=now()
+    FROM auth_users u, nileframe_connector_settings s
+    WHERE d.owner=u.id AND d.kind='desktop' AND s.id AND s.sync_enabled
+      AND u.status='active' AND u.role IN ('admin','superadmin')
+      AND d.credential_hash=$1 AND d.expires_at>now() AND d.revoked_at IS NULL
+    RETURNING d.id, d.owner, d.kind
   `, [digest(credential)]);
   return rows[0] ?? null;
 }

@@ -65,6 +65,30 @@ export const repoPath = (name: string) => {
   return `/repos/${name}`;
 };
 
+/** Repair only the selected processor workflow in its verified owner's repo.
+ * Keep allowlists and SHA-pinning policy exactly as configured in GitHub. */
+export async function ensureProcessorActions(token: string, owner: string, id: string, name: string) {
+  if (!/^\d{1,32}$/.test(id)) throw new Error('Invalid processor repository identity.');
+  const target = await github<Repository>(token, `/repositories/${id}`);
+  if (String(target.owner.id) !== owner || target.full_name !== name) throw new Error('Repository ownership or name changed. Synchronize it before processing.');
+  const base = repoPath(target.full_name);
+  const permissions = await github<{ enabled: boolean; allowed_actions?: string; sha_pinning_required?: boolean }>(token, `${base}/actions/permissions`);
+  if (typeof permissions.enabled !== 'boolean') throw new Error('GitHub Actions permissions could not be verified.');
+  if (!permissions.enabled) {
+    if (permissions.allowed_actions && !['all', 'local_only', 'selected'].includes(permissions.allowed_actions)) throw new Error('Unsupported GitHub Actions policy.');
+    await github(token, `${base}/actions/permissions`, { method: 'PUT', body: JSON.stringify({ enabled: true,
+      ...(permissions.allowed_actions && { allowed_actions: permissions.allowed_actions }),
+      ...(typeof permissions.sha_pinning_required === 'boolean' && { sha_pinning_required: permissions.sha_pinning_required }) }) });
+    if (!(await github<{ enabled: boolean }>(token, `${base}/actions/permissions`)).enabled) throw new Error('GitHub policy prevents enabling Actions.');
+  }
+  const workflow = `${base}/actions/workflows/${WORKFLOW}`;
+  const status = await github<{ state: string }>(token, workflow);
+  if (status.state === 'active') return;
+  if (!['disabled_fork', 'disabled_inactivity', 'disabled_manually'].includes(status.state)) throw new Error('The processor workflow is unavailable. Synchronize the repository.');
+  await github(token, workflow + '/enable', { method: 'PUT' });
+  if ((await github<{ state: string }>(token, workflow)).state !== 'active') throw new Error('GitHub has not enabled the processor workflow yet. It will retry.');
+}
+
 
 async function withWorkerSetup<T>(callback: (execute: typeof query) => Promise<T>) {
   return withPostgresTransaction(async client => {
@@ -207,7 +231,7 @@ export async function synchronizeRepository(account: Account, repo: SavedReposit
         sha = commit.sha;
       }
     }
-    await github(token, `${base}/actions/workflows/${WORKFLOW}/enable`, { method: 'PUT' });
+    if (account.enabled && repo.enabled) await ensureProcessorActions(token, account.id, repo.id, target.full_name);
     const oauth = await githubOAuthSettings();
     if (oauth.webhookSecret) {
       const { managedPanelOrigin } = await import('./security');

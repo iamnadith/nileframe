@@ -35,12 +35,14 @@ jest.mock('@/platforms/postgres', () => ({ query: (...args: [string, unknown[]?]
 jest.mock('./store', () => ({ ensureManagedWorkers: async () => {} }));
 jest.mock('./security', () => ({ managedPanelOrigin: () => 'https://panel.example.test' }));
 let mockDemand = 2, mockFailure = false, mockQueueUnavailable = false, mockQueueDrains = false;
+const mockActionsReady = jest.fn(async (..._args: unknown[]) => undefined);
 let mockRemote: { id: number; status: string; conclusion: string | null; display_title: string; head_sha: string; path: string; html_url: string }[] = [];
 const mockDispatches: { reservation: string; repository: string }[] = [];
 jest.mock('../transport', () => ({ supportsProcessorDevices: async () => true, getProcessingTransport: async () => ({ ready: true,
   settings: { orchestratorEnabled: true, videoProcessingEnabled: true, processorRegistrationEnabled: false } }),
 processingRequest: async () => new Response(JSON.stringify({ pending: mockDemand }), { status: mockQueueUnavailable ? 503 : 200 }) }));
 jest.mock('./client', () => ({ GithubRequestError: class extends Error {}, githubToken: async () => 'fixture-token',
+  ensureProcessorActions: (...args: unknown[]) => mockActionsReady(...args),
   repoPath: (name: string) => '/repos/' + name, synchronizeRepository: async () => {},
   github: async (_token: string, path: string, init?: RequestInit) => {
     if (path.startsWith('/repositories/')) {
@@ -82,6 +84,7 @@ beforeAll(async () => {
     ${managedWorkerSchema}`);
 }, 30000);
 beforeEach(async () => {
+  mockActionsReady.mockReset(); mockActionsReady.mockResolvedValue(undefined);
   await mockQuery('TRUNCATE nileframe_github_runs,nileframe_github_repositories,nileframe_github_accounts,nileframe_processor_devices,auth_users,media,nileframe_processor_assignments');
   await mockQuery('INSERT INTO auth_users VALUES($1,\'active\',\'admin\')', [owner]);
   await mockQuery('INSERT INTO nileframe_github_accounts(id,owner,login,credential,enabled,worker_limit,provision_state) VALUES(\'22\',$1,\'fixture\',\'encrypted-fixture\',true,5,\'ready\')', [owner]);
@@ -90,6 +93,19 @@ beforeEach(async () => {
 });
 afterAll(async () => { await mockTail.catch(() => undefined); await mockDb.close(); await mockPool?.end(); });
 const counts = async () => (await mockQuery('SELECT count(*)::int AS count FROM nileframe_github_runs WHERE state IN (\'reserved\',\'uncertain\',\'queued\',\'in_progress\',\'draining\')')).rows[0].count;
+it('releases reservations if Actions cannot be prepared, without an ambiguous dispatch', async () => {
+  mockActionsReady.mockRejectedValue(new Error('Actions policy prevents enabling the workflow'));
+  await reconcileManagedWorkers();
+  expect(mockActionsReady).toHaveBeenCalledTimes(1); expect(mockDispatches).toHaveLength(0); expect(await counts()).toBe(0);
+});
+it('rechecks a repository pause after its Actions preflight', async () => {
+  mockActionsReady.mockImplementation(async () => { await mockQuery('UPDATE nileframe_github_repositories SET enabled=false'); });
+  await reconcileManagedWorkers(); expect(mockDispatches).toHaveLength(0); expect(await counts()).toBe(0);
+});
+it('rechecks administrator revocation after its Actions preflight', async () => {
+  mockActionsReady.mockImplementation(async () => { await mockQuery("UPDATE auth_users SET role='user' WHERE id=$1", [owner]); });
+  await reconcileManagedWorkers(); expect(mockDispatches).toHaveLength(0); expect(await counts()).toBe(0);
+});
 it('two pending files reserve two runners, preserve renamed repository identity and do not dispatch on every tick', async () => {
   await reconcileManagedWorkers(); expect(mockDispatches).toHaveLength(2); expect(await counts()).toBe(2);
   expect(mockDispatches[0].repository).toContain('fixture/renamed');

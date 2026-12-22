@@ -189,8 +189,7 @@ export default function NavClient({
       <button
         type="button"
         className={clsx(
-          'site-header-avatar site-header-glass relative flex h-7 shrink-0 items-center justify-start gap-1 overflow-hidden rounded-full pl-1.5 pr-0',
-          'md:pl-0 md:pr-1.5',
+          'site-header-avatar site-header-glass relative flex h-7 shrink-0 items-center justify-start gap-1 overflow-hidden rounded-full pl-0 pr-1.5',
           'border-0 py-0 text-main hover:text-main shadow-none',
           'transition-colors duration-150',
           'bg-transparent',
@@ -200,7 +199,7 @@ export default function NavClient({
         aria-label={isSignedIn ? 'Profile menu' : 'Sign in menu'}
       >
         <span
-          className="site-header-avatar-chevron block h-[13px] shrink-0 overflow-hidden text-dim md:order-2 md:text-medium-dark"
+          className="site-header-avatar-chevron order-2 block h-[13px] shrink-0 overflow-hidden text-dim md:text-medium-dark"
         >
           <span
             className="site-header-avatar-directions flex flex-col"
@@ -211,7 +210,7 @@ export default function NavClient({
           </span>
         </span>
         <span
-          className="site-header-avatar-slot flex size-7 shrink-0 items-center justify-center md:order-1"
+          className="site-header-avatar-slot order-1 flex size-7 shrink-0 items-center justify-center"
         >
           {showAvatarPhoto
             ? <UserAvatar
@@ -406,7 +405,7 @@ export default function NavClient({
                 if (isOpen) { setIsAvatarMenuOpen(false); }
               }}
             />
-            <div className="site-header-account ml-auto shrink-0 pl-3 sm:pl-4 md:ml-0">
+            <div className="site-header-account shrink-0 pl-3 sm:pl-4">
               {avatarDropdown}
             </div>
           </nav>

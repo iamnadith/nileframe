@@ -119,7 +119,7 @@ export default function SwitcherItem({
       >
         {renderIcon()}
       </button>
-      : <div {...{ title, className }} data-active={active || undefined}>{renderIcon()}</div>;
+      : <div {...{ title, className }} data-switcher-control data-active={active || undefined} aria-current={active ? 'page' : undefined} aria-label={label}>{renderIcon()}</div>;
 
   return (
     tooltip

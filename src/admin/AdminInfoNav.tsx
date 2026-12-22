@@ -12,7 +12,6 @@ import { usePathname } from 'next/navigation';
 import { useAppState } from '@/app/AppState';
 import InsightsIndicatorDot from './insights/InsightsIndicatorDot';
 import LinkWithLoaderBackground from '@/components/LinkWithLoaderBackground';
-import MaskedScroll from '@/components/MaskedScroll';
 import { Server, ChartNoAxesCombined, Settings2, UsersRound } from 'lucide-react';
 
 const ADMIN_INFO_PAGES = [{
@@ -41,30 +40,19 @@ export default function AdminInfoNav() {
     (path !== PATH_ADMIN_SETTINGS || canManageConfiguration) &&
     (path !== PATH_ADMIN_USERS || canManageUsers));
 
-  const hasMultiplePages = pages.length > 1;
-
   return (
-    <nav aria-label="Administration" className="flex min-w-0 items-center gap-3 min-h-10 border-b border-gray-400/25 pb-3 dark:border-gray-800">
-      <MaskedScroll
-        className="grow min-w-0 -mx-1"
-        direction="horizontal"
-      >
-        <div className={clsx(
-                'flex min-w-max items-center gap-1 px-1',
-        )}>
+    <nav aria-label="Administration" className="flex min-w-0">
+        <div className="flex w-full min-w-0 items-center gap-1 rounded-xl bg-muted/60 p-1 sm:w-auto">
           {pages
             .map(({ title, path, icon: Icon }) =>
               <LinkWithLoaderBackground
                 key={path}
                 href={path}
                 className={clsx(
-                  'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs transition-colors sm:px-2.5 sm:text-sm',
-                  hasMultiplePages
-                    ? checkPathPrefix(pathname, path)
-                      ? 'bg-dim text-main font-medium'
-                      : 'text-dim hover:bg-extra-dim'
-                    : undefined,
-                  'hover:text-main active:text-dim',
+                  'relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:flex-none sm:px-4 sm:text-sm',
+                  checkPathPrefix(pathname, path)
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:bg-background hover:text-foreground',
                 )}
                 aria-current={checkPathPrefix(pathname, path) ? 'page' : undefined}
               >
@@ -78,7 +66,6 @@ export default function AdminInfoNav() {
                   />}
               </LinkWithLoaderBackground>)}
         </div>
-      </MaskedScroll>
     </nav>
   );
 }

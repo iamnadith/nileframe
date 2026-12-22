@@ -719,6 +719,7 @@ body:has(.auth-entry-page) [data-site-layout] {
 }
 
 .site-header-controls :is(button, a):is([data-active="true"], [data-state="open"]),
+.site-header-controls [data-switcher-control][data-active="true"],
 .site-header-controls [data-active="true"] :is(button, a) {
   background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
@@ -732,6 +733,7 @@ html[data-header-glassy="true"] .site-header-avatar :is(svg, .site-header-avatar
 }
 
 html[data-header-glassy="true"] .site-header-controls :is(button, a):is(:hover, :focus-visible, [data-active="true"], [data-state="open"]),
+html[data-header-glassy="true"] .site-header-controls [data-switcher-control][data-active="true"],
 html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(button, a) {
   color: var(--foreground);
 }
@@ -759,6 +761,7 @@ html[data-header-glassy="true"] .site-header-menu [role="menuitem"][data-highlig
 }
 
 html[data-header-glassy="true"] .site-header-controls :is(button, a):is([data-active="true"], [data-state="open"]),
+html[data-header-glassy="true"] .site-header-controls [data-switcher-control][data-active="true"],
 html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(button, a) {
   background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
 }

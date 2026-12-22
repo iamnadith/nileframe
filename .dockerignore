@@ -11,6 +11,11 @@
 !workers/backend-orchestrator/src/supabase-table-security.mjs
 !workers/backend-orchestrator/src/index.ts
 !workers/backend-orchestrator/src/device-schema.mjs
+!workers/backend-processor/src/
+!workers/backend-processor/src/**
+!workers/backend-processor/package.json
+!workers/backend-processor/package-lock.json
+!tools/build-processor-runtime.mjs
 !types/
 !types/**
 !instrumentation-client.ts

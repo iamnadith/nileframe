@@ -4,6 +4,11 @@ const matchesPath = (pathname: string, path: string) =>
 export const isPublicInformationPath = (pathname: string) =>
   pathname === '/terms' || pathname === '/privacy';
 
+export const isPublicProcessorInstallerPath = (pathname: string) => [
+  '/install/processor.ps1', '/install/processor.sh', '/install/processor-bootstrap.mjs',
+  '/install/processor-supervisor.mjs', '/install/processor-runtime.json',
+].includes(pathname);
+
 const PRIVATE_MODE_PUBLIC_PATHS = [
   '/access-denied',
   '/password-reset',

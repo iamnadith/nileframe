@@ -2,7 +2,7 @@ import { auth } from './src/auth/server';
 import { withRequestPageAccess } from './src/auth/request-page-access';
 import { isAuthSessionCookie, withoutAuthSessionCookieWrites } from './src/auth/session-cookies';
 import { NextRequest, NextResponse } from 'next/server';
-import { isPublicInformationPath } from './src/auth/site-access-routes';
+import { isPublicInformationPath, isPublicProcessorInstallerPath } from './src/auth/site-access-routes';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { withShuffleSession } from './src/media/sort/shuffle';
 import {
@@ -54,7 +54,7 @@ export function proxy(req: NextRequest, res:NextResponse) {
   // The crawler policy is public and handles site visibility separately.
   if (req.nextUrl.pathname === '/robots.txt') { return NextResponse.next(); }
   if ((req.method === 'GET' || req.method === 'HEAD') &&
-      isPublicInformationPath(req.nextUrl.pathname)) {
+      (isPublicInformationPath(req.nextUrl.pathname) || isPublicProcessorInstallerPath(req.nextUrl.pathname))) {
     return NextResponse.next();
   }
   // These pages already check installation and registration settings. For
