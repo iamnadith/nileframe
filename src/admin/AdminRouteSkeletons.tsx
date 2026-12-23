@@ -41,7 +41,7 @@ function EntityTableSkeleton({
           </div>
           : variant === 'user'
             ? <div key={index} className="contents">
-              <Skeleton className="size-9 rounded-full" />
+              <Skeleton className="size-7 rounded-full" />
               <div className="min-w-0 space-y-2">
                 <SkeletonLine className={rowWidths[index % rowWidths.length]} />
                 <SkeletonLine className="w-2/3" />
@@ -175,21 +175,22 @@ export function AdminUploadsSkeleton() {
 }
 
 export function AdminUsersSkeleton() {
-  return <TablePageSkeleton rows={10} variant="user" />;
+  return <TablePageSkeleton rows={10} variant="user" className="pb-8 pt-3" />;
 }
 
 export function AdminInsightsSkeleton() {
   return <AppGrid contentMain={<div
-    className="max-w-xl w-full space-y-4 md:space-y-6"
+    className="w-full min-w-0 pb-8 pt-3"
     aria-busy="true"
   >
-    {Array.from({ length: 6 }, (_, index) =>
-      <div key={index} className="space-y-2">
-        <Skeleton className="ml-4 h-4 w-28" />
-        <div className="component-surface divide-y divide-medium">
-          {Array.from({ length: index % 2 ? 3 : 4 }, (_, row) =>
-            <div key={row} className="flex items-center gap-3 p-3 sm:p-4">
-              <Skeleton className="size-5 rounded-full" />
+    <SkeletonLine className="mb-3 w-24" />
+    {Array.from({ length: 3 }, (_, index) =>
+      <div key={index} className="py-4">
+        <SkeletonLine className="mb-3 w-28" />
+        <div className={index === 2 ? 'grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3' : ''}>
+          {Array.from({ length: index === 2 ? 12 : 3 }, (_, row) =>
+            <div key={row} className="flex items-center gap-2 py-2">
+              <Skeleton className="size-4 rounded-sm" />
               <SkeletonLine className={row % 2 ? 'w-3/5' : 'w-4/5'} />
             </div>,
           )}

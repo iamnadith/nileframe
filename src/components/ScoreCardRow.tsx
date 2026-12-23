@@ -20,37 +20,39 @@ export default function ScoreCardRow({
   expandContent,
   expandPath,
   className,
+  compact = false,
 }: {
   icon: ReactNode
   content: ReactNode | ((isExpanded?: boolean) => ReactNode)
   expandContent?: ReactNode
   expandPath?: string
   className?: string
+  compact?: boolean
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
     <div className={clsx(
       'flex',
-      'py-2 pr-2',
+      compact ? 'gap-2 py-1.5' : 'py-2 pr-2',
       className,
     )}>
       <div className={clsx(
-        'flex justify-center pt-[8px] w-11 sm:w-14',
+        compact ? 'flex w-4 justify-center pt-0.5' : 'flex justify-center pt-[8px] w-11 sm:w-14',
         'shrink-0 text-icon',
       )}>
         {icon}
       </div>
       <div className={clsx(
-        'grow space-y-2 py-1.5 w-full overflow-auto',
+        compact ? 'min-w-0 grow py-0.5 text-sm' : 'grow space-y-2 py-1.5 w-full overflow-auto',
         // Allowing expanded content to flow under expand button
-        expandContent && isExpanded && '-mr-6',
+        !compact && expandContent && isExpanded && '-mr-6',
       )}>
         <div className={clsx(
           'text-main pr-2',
           // Correct for expanded content in section title
-          expandContent && isExpanded && 'mr-6',
-          expandContent && !isExpanded && 'max-w-full truncate',
+          !compact && expandContent && isExpanded && 'mr-6',
+          !compact && expandContent && !isExpanded && 'max-w-full truncate',
         )}>
           {typeof content === 'function'
             ? content(isExpanded)
@@ -58,7 +60,7 @@ export default function ScoreCardRow({
         </div>
         {isExpanded &&
           <div className={clsx(
-            'text-medium leading-relaxed',
+            'text-medium leading-relaxed', compact && 'pt-2 text-xs',
           )}>
             {expandContent}
           </div>}
@@ -66,14 +68,16 @@ export default function ScoreCardRow({
       {expandContent && <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
-        className={expandAccessoryClasses}
+        className={compact ? 'flex size-6 shrink-0 items-center justify-center rounded-sm border-0 bg-transparent p-0 text-medium shadow-none hover:text-main' : expandAccessoryClasses}
+        aria-expanded={isExpanded}
+        aria-label={isExpanded ? 'Hide details' : 'Show details'}
       >
         {isExpanded
           ? <LuChevronsDownUp size={16} />
           : <LuChevronsUpDown size={16} />}
       </button>}
       {expandPath && <LinkWithStatus
-        className={clsx('button', expandAccessoryClasses)}
+        className={compact ? 'button flex size-6 shrink-0 items-center justify-center rounded-sm border-0 bg-transparent p-0 shadow-none' : clsx('button', expandAccessoryClasses)}
         href={expandPath}
       >
         {({ isLoading }) => <> {isLoading

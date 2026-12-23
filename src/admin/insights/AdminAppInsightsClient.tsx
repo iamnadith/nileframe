@@ -1,7 +1,7 @@
 'use client';
 
-import ScoreCard from '@/components/ScoreCard';
-import ScoreCardRow from '@/components/ScoreCardRow';
+import ScoreCard from '../AdminSection';
+import BaseScoreCardRow from '@/components/ScoreCardRow';
 import { formattedDateRangeForMedia } from '@/media';
 import {
   FaArrowRight,
@@ -40,11 +40,10 @@ import { LiaBroomSolid } from 'react-icons/lia';
 import { IoMdGrid } from 'react-icons/io';
 import { RiSpeedMiniLine } from 'react-icons/ri';
 import AdminLink from '../AdminLink';
-import AdminEmptyState from '../AdminEmptyState';
+import { Empty, EmptyDescription } from '@/components/ui/empty';
 import { pluralize } from '@/utility/string';
 import Tooltip from '@/components/Tooltip';
 import { useAppState } from '@/app/AppState';
-import ScoreCardContainer from '@/components/ScoreCardContainer';
 import IconLens from '@/components/icons/IconLens';
 import IconCamera from '@/components/icons/IconCamera';
 
@@ -56,19 +55,20 @@ import IconAlbum from '@/components/icons/IconAlbum';
 import IconYear from '@/components/icons/IconYear';
 import { LuPlay } from 'react-icons/lu';
 import { HiOutlineDocumentText } from 'react-icons/hi';
-import { ReactNode } from 'react';
+import { type ComponentProps, ReactNode } from 'react';
 import MaskedScroll from '@/components/MaskedScroll';
 import IconNext from '@/components/icons/IconNext';
 import Link from 'next/link';
 import { capitalizeWords } from '@/utility/string';
 
 const DEBUG_COMMIT_SHA = '4cd29ed';
+const ScoreCardRow = (props: ComponentProps<typeof BaseScoreCardRow>) => <BaseScoreCardRow {...props} compact />;
 const DEBUG_COMMIT_MESSAGE = 'Long commit message for debugging purposes';
 const DEBUG_BEHIND_BY = 9;
 const DEBUG_MEDIA_NEED_SYNC_COUNT = 7;
 
 const TEXT_COLOR_WARNING  = 'text-amber-600 dark:text-amber-500';
-const TEXT_COLOR_BLUE     = 'text-blue-600 dark:text-blue-500';
+const TEXT_COLOR_BLUE     = 'text-main';
 
 const readmeAnchor = (anchor: string) =>
   <AdminLink href={`${TEMPLATE_REPO_URL_README}#${anchor}`}>
@@ -103,13 +103,11 @@ const renderHighlightText = (
   truncate = true,
 ) =>
   <span className={clsx(
-    'px-1.5 pb-[1px] rounded-md',
+    'font-medium',
     truncate && 'max-w-full inline-block',
     truncate && 'text-ellipsis whitespace-nowrap overflow-x-clip',
-    color === 'blue' && 'text-blue-600 bg-blue-100/60',
-    color === 'blue' && 'dark:text-blue-400 dark:bg-blue-900/50',
-    color === 'yellow' && 'text-amber-700 bg-amber-100/50',
-    color === 'yellow' && 'dark:text-amber-400 dark:bg-amber-900/35',
+    color === 'blue' && 'text-main',
+    color === 'yellow' && 'text-amber-700 dark:text-amber-400',
   )}>
     {text}
   </span>;
@@ -192,7 +190,7 @@ export default function AdminAppInsightsClient({
     />;
 
   return (
-    <ScoreCardContainer>
+    <div className="flex w-full min-w-0 flex-col divide-y divide-medium">
       {(codeMeta || debug) && <>
         <ScoreCard title="Source code">
           {(codeMeta?.didError || debug) &&
@@ -212,7 +210,7 @@ export default function AdminAppInsightsClient({
             <ScoreCardRow
               icon={<FaCircleInfo 
                 size={15}
-                className="text-blue-500 translate-y-[1px]"
+                className="text-medium translate-y-[1px]"
               />}
               content="This template is not forked"
               expandContent={<>
@@ -230,7 +228,7 @@ export default function AdminAppInsightsClient({
           {((!codeMeta?.didError && forkBehind) || debug) && <ScoreCardRow
             icon={<IoSyncCircle
               size={18}
-              className="text-blue-500"
+              className="text-medium"
             />}
             content={<>
               This fork is
@@ -311,7 +309,7 @@ export default function AdminAppInsightsClient({
           />
         </ScoreCard>
       </>}
-      <ScoreCard title="Template recommendations">
+      <ScoreCard title="Configuration checks">
         {(hasTemplateRecommendations(insights) || debug)
           ? <>
             {(deprecatedEnvVars || debug) && <ScoreCardRow
@@ -444,11 +442,10 @@ export default function AdminAppInsightsClient({
               </>}
             />}
           </>
-          : <AdminEmptyState includeContainer={false}>
-            Nothing to report!
-          </AdminEmptyState>}
+          : <Empty className="items-start rounded-none border-0 p-0"><EmptyDescription className="text-xs">No outstanding recommendations.</EmptyDescription></Empty>}
       </ScoreCard>
       <ScoreCard title="Library Stats">
+        <div className="grid min-w-0 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
         {(mediaNeedSync || debug) && <ScoreCardRow
           icon={<LiaBroomSolid
             size={19}
@@ -541,13 +538,15 @@ export default function AdminAppInsightsClient({
           content={libraryCountLabel(focalLengthsCount, 'focal lengths')}
         />}
         {descriptionWithSpaces && <ScoreCardRow
+          className="sm:col-span-2 xl:col-span-3"
           icon={<FaRegCalendar
             size={13}
             className="translate-y-[1.5px]"
           />}
           content={descriptionWithSpaces}
         />}
+        </div>
       </ScoreCard>
-    </ScoreCardContainer>
+    </div>
   );
 }

@@ -1,11 +1,11 @@
-﻿'use client';
+'use client';
 
 import { useState, useTransition } from 'react';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
 import { ProcessingSettings, PROCESSING_NUMBER_LIMITS } from '@/processing/settings-schema';
 import { saveProcessingSettingsAction } from '@/processing/settings-actions';
 import type { ConfigurationView } from '@/configuration/ConfigurationEditor';
-import { Button } from '@/components/ui/button';
+import Button from '../AdminButton';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';

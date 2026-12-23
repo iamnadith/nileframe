@@ -21,7 +21,7 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
     canConfigure ? getProcessingConnectionSettingsResolution().catch(() => undefined) : undefined,
     canConfigure ? configurationView().catch(() => undefined) : undefined,
   ]);
-  return <AppGrid contentMain={<main className="mx-auto w-full min-w-0 max-w-4xl px-1 pb-12 pt-5 text-foreground sm:pt-8">
+  return <AppGrid contentMain={<main className="admin-page w-full min-w-0 pb-8 pt-3 text-main">
     <WorkersConsole initialStatus={initialStatus} authorizationResult={(await searchParams).github}
     configurationRevision={configuration?.revision}
     processingEnabled={settings?.videoProcessingEnabled === true} githubConfiguration={configuration}

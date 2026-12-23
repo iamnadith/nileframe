@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -12,15 +12,26 @@ const postcss = require('postcss'), tailwind = require('@tailwindcss/postcss');
 const output = process.env.NILEFRAME_UI_AUDIT_OUTPUT || join(root, 'scratch', 'workers-ui');
 await mkdir(output, { recursive: true });
 const initial = { revision: 1, completed: true, values: { NEXT_PUBLIC_DOMAIN: 'https://panel.example.test', GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }, configuredSecrets: [], pendingBuild: [] };
-const entry = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import ProcessingConfigurationForm from './src/admin/config/ProcessingConfigurationForm';import AdminInfoNav from './src/admin/AdminInfoNav';import AppGrid from './src/components/AppGrid';import NavClient from './src/app/NavClient';import{PROCESSING_SETTINGS_DEFAULTS}from'./src/processing/settings-schema';
-function App(){const[cfg,setCfg]=useState(${JSON.stringify(initial)}),[settings,setSettings]=useState({...PROCESSING_SETTINGS_DEFAULTS});window.__applyCfg=setCfg;window.__applySettings=setSettings;return <div style={{padding:'0 16px',maxWidth:1312,margin:'0 auto'}}><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div style={{position:'sticky',top:64,zIndex:20,background:'var(--background)',padding:'8px 0'}} data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div><AppGrid contentMain={<main className="mx-auto w-full min-w-0 max-w-4xl px-1 pb-12 pt-5 text-foreground sm:pt-8"><WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/></main>}/></div>}createRoot(document.getElementById('app')).render(<App/>);`;
+const entry = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import ProcessingConfigurationForm from './src/admin/config/ProcessingConfigurationForm';import AdminInfoNav from './src/admin/AdminInfoNav';import AppGrid from './src/components/AppGrid';import NavClient from './src/app/NavClient';import{PROCESSING_SETTINGS_DEFAULTS}from'./src/processing/settings-schema';import Insights from './src/admin/insights/AdminAppInsightsClient';import AdminUsers from './src/admin/AdminUsersClient';import MediaHeader from './src/media/MediaHeader';
+const users=Array.from({length:20},(_,i)=>({id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),name:i===0?'Alex Morgan':i===1?'Taylor Williams':i===2?'Jordan Lee':'Panel member '+(i+1),firstName:'Alex',lastName:'Morgan',email:'member'+i+'@example.test',role:i===0?'superadmin':i===1?'admin':'user',status:i===2?'disabled':'active',registrationApproval:i===2?'pending':'approved',createdAt:new Date().toISOString()}));
+function App(){const[cfg,setCfg]=useState(${JSON.stringify(initial)}),[settings,setSettings]=useState({...PROCESSING_SETTINGS_DEFAULTS});window.__applyCfg=setCfg;window.__applySettings=setSettings;const current=location.pathname;return <div className="mx-3 lg:mx-6"><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div className="sticky top-16 z-20 bg-main py-1" data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div>{current==='/admin/users'?<AdminUsers users={users} totalUsers={26} pageNumber={1} pageSize={20} currentUserId={users[0].id} currentUserRole="superadmin" creatingUser={false} approvalRequired/>:<AppGrid contentMain={<main className="admin-page w-full min-w-0 pb-8 pt-3 text-main">{current==='/admin/insights'?<><h1 className="mb-3 text-sm font-medium uppercase tracking-wide">Insights</h1><Insights nextVersion="16.5.1" codeMeta={{owner:'fixture',repo:'media-panel',branch:'main',urlBranch:'#',urlOwner:'#',urlRepo:'#',urlCommit:'#',didError:false}} insights={location.search?{noConfiguredMetaTitle:true,noConfiguredMetaDescription:true}:{}} usedDeprecatedEnvVars={[]} mediaStats={{mediaCount:1280,hiddenMediaCount:24,mediaCountNeedSync:0,categoriesCount:8,camerasCount:4,albumsCount:12,lensesCount:9,studiosCount:7,performersCount:25,tagsCount:84,filmsCount:3,focalLengthsCount:8,yearsCount:5,mediaCounts:{photos:960,videos:320,total:1280},mediaCountsHidden:{photos:20,videos:4,total:24}}}/></>:current==='/gallery-reference'?<MediaHeader photos={[]} entity="Video library" entityDescription="1,280 videos"/>:<WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/>}</main>}/>}</div>}createRoot(document.getElementById('app')).render(<App/>);`;
 const fixtures = {
-  router: `export const usePathname=()=>location.pathname;export const useRouter=()=>({refresh(){},push(){},replace(){},back(){}});export const useLinkStatus=()=>({pending:false});`,
+  media: "export const formattedDateRangeForMedia=()=>({start:'2021',end:'2026',descriptionWithSpaces:'2021 - 2026'});export const titleForMedia=p=>p.title;",
+  insights: "export const hasTemplateRecommendations=i=>Object.values(i).some(Boolean);",
+  env: "import React from'react';export default function Env({variable}){return <code>{variable}</code>}",
+  actions: "export async function setUserStatusAction(){return{}};export async function saveUserAction(){return{}};export async function deleteUserAction(){return{}}",
+  approvals: "export async function getPendingRegistrationsAction(){return[]};export async function reviewRegistrationsAction(){return{}}",
+  animate: "import React from'react';export default function Animate({items,className}){return <div className={className}>{items}</div>}",
+  apptext: "export const useAppText=()=>({photo:{photo:'Media'},utility:{paginate:(a,b)=>a+' / '+b,paginateAction:(a,b)=>a+' / '+b}})",
+  none: "export default function None(){return null}",
+  components: "export const GRID_GAP_CLASSNAME='gap-3'",
+
+  router: `export const usePathname=()=>location.pathname;export const useRouter=()=>({refresh(){},push(url){window.__lastNavigation=url},replace(){},back(){}});export const useLinkStatus=()=>({pending:false});`,
   link: `import React from'react';export default function Link({children,icon,prefetch,onNavigate,onPrefetch,trackLoadingStatus,flickerThreshold,hrefRef,loader,...props}){return <a {...props} ref={hrefRef}>{icon}{typeof children==='function'?children({isLoading:false}):children}</a>}`,
   state: `export const useAppState=()=>({hasLoadedWithAnimations:true,isUserSignedIn:true,isUserSignedInEager:true,isCheckingAuth:false,isAccountIdentityPending:false,userId:'fixture-user',userEmail:'alex@example.test',userName:'Alex Morgan',canManageConfiguration:true,canManageUsers:true,signOutAndRefresh:async()=>true});`,
-  config: `export const GRID_HOMEPAGE_ENABLED=true;export const SHOULD_PREFETCH_ALL_LINKS=false;`,
-  paths: `export const PATH_ROOT='/',PATH_ADMIN_MEDIA='/admin/media',PATH_FAVORITES='/favorites',PATH_PROFILE='/profile',PATH_PANELS='/panels',PATH_SETUP='/setup',PATH_ADMIN_SETTINGS='/admin/settings',PATH_ADMIN_INSIGHTS='/admin/insights',PATH_ADMIN_WORKERS='/admin/workers',PATH_ADMIN_USERS='/admin/users';export const getCanonicalAdminMediaPath=()=>PATH_ADMIN_MEDIA;export const isPathAdmin=p=>p.startsWith('/admin');export const isPathFull=p=>p.startsWith('/full');export const isPathGrid=p=>p.startsWith('/grid');export const isPathSignIn=p=>p.startsWith('/sign-in');export const checkPathPrefix=(p,s)=>p===s||p.startsWith(s+'/');`,
-  back: `export const subscribeToHeaderBackChanges=()=>()=>{};export const getHeaderBackSnapshot=()=>location.search.includes('back=1')?'/grid':undefined;export const goBack=()=>{};`,
+  config: `export const GRID_HOMEPAGE_ENABLED=true,SHOULD_PREFETCH_ALL_LINKS=false,COLLAPSE_SIDEBAR_CATEGORIES=false;export const TEMPLATE_REPO_BRANCH='main',TEMPLATE_REPO_OWNER='fixture',TEMPLATE_REPO_NAME='panel',VERCEL_GIT_COMMIT_SHA_SHORT='abc1234',VERCEL_GIT_COMMIT_MESSAGE='Keep media processing reliable',TEMPLATE_REPO_URL_FORK='#',TEMPLATE_REPO_URL_README='#',USED_DEPRECATED_ENV_VARS=[];`,
+  paths: `export const PATH_ADMIN_MEDIA_UPDATES='/admin/media/updates';export const PATH_ROOT='/',PATH_ADMIN_MEDIA='/admin/media',PATH_FAVORITES='/favorites',PATH_PROFILE='/profile',PATH_PANELS='/panels',PATH_SETUP='/setup',PATH_ADMIN_SETTINGS='/admin/settings',PATH_ADMIN_INSIGHTS='/admin/insights',PATH_ADMIN_WORKERS='/admin/workers',PATH_ADMIN_USERS='/admin/users';export const getCanonicalAdminMediaPath=()=>PATH_ADMIN_MEDIA;export const isPathAdmin=p=>p.startsWith('/admin');export const isPathFull=p=>p.startsWith('/full');export const isPathGrid=p=>p.startsWith('/grid');export const isPathSignIn=p=>p.startsWith('/sign-in');export const checkPathPrefix=(p,s)=>p===s||p.startsWith(s+'/');`,
+  back: `export const subscribeToHeaderBackChanges=()=>()=>{};export const getHeaderBackSnapshot=()=>location.search.includes('back=1')?'/grid':undefined;export const goBack=()=>{};export const goBackOrReplace=()=>{};`,
   views: `import React from'react';import SwitcherItem from ${JSON.stringify(join(root,'src/components/switcher/SwitcherItem.tsx'))};export default function Views({backControl,currentSelection}){return <div className="flex shrink-0 items-center"><div className="site-header-controls site-header-glass mr-1.5 flex overflow-hidden rounded-md sm:mr-2">{backControl}<SwitcherItem icon={<span>F</span>} ariaLabel="Full" href={currentSelection==='full'?undefined:'/full'} active={currentSelection==='full'} noPadding/><SwitcherItem icon={<span>G</span>} ariaLabel="Grid" onClick={()=>{}} active={currentSelection==='grid'} noPadding/><SwitcherItem icon={<span>S</span>} ariaLabel="Search" onClick={()=>{}} noPadding/><div data-active={currentSelection==='admin'||undefined} data-admin-trigger><SwitcherItem icon={<span>A</span>} ariaLabel="Admin Menu" onClick={()=>{}} active={currentSelection==='admin'} noPadding/></div><SwitcherItem icon={<span>R</span>} ariaLabel="Sort" onClick={()=>{}} noPadding/></div></div>}`,
   tooltip: `export default function Tooltip({children}){return children}`,
   toast: `export const toastSuccess=()=>{};export const toastWarning=()=>{};`,
@@ -34,6 +45,8 @@ const fixtures = {
 const bundle = await build({ stdin: { contents: entry, resolveDir: root, loader: 'tsx' }, bundle: true, write: false, platform: 'browser', jsx: 'automatic', tsconfig: join(root, 'tsconfig.json'), plugins: [{ name: 'isolated-fixtures', setup(builder) {
   builder.onResolve({filter:/.*/},args=>{
     const p=args.path;let fixture;
+    if(p==='@/media'||p==='.'&&args.importer.endsWith('MediaHeader.tsx'))fixture='media';else if(p==='.'&&args.importer.endsWith('AdminAppInsightsClient.tsx'))fixture='insights';else if(p==='@/components/EnvVar')fixture='env';else if(p==='@/auth/actions')fixture='actions';else if(p==='@/auth/registration-approval-actions')fixture='approvals';else if(p.endsWith('/AnimateItems'))fixture='animate';else if(p==='@/i18n/state/client')fixture='apptext';else if(p.endsWith('/MediaPrevNextActions')||p.endsWith('/ShareButton'))fixture='none';else if(p==='@/components')fixture='components';
+    if(fixture)return{path:fixture,namespace:'fixture'};
     if(p==='next/navigation')fixture='router';else if(p==='next/link'||/LinkWith(?:Status|IconLoader|LoaderBackground)$/.test(p))fixture='link';
     else if(p==='@/app/AppState')fixture='state';else if(p==='@/app/path')fixture='paths';
     else if(p==='@/app/config'||p==='./config'&&args.importer.endsWith('NavClient.tsx'))fixture='config';
@@ -92,6 +105,9 @@ try{
   assert.ok(positions.avatarLeft>=positions.groupRight);assert.ok(positions.avatarLeft-positions.groupRight<=24);assert.ok(positions.avatarRight<=width);assert.ok(positions.arrowLeft>=positions.slotRight);
  }
  assert.equal(requests.length,0,'Reading pages must not create enrollments, dispatches or changes');
+ await page.getByRole('tab',{name:'Activity',exact:true}).click();
+ const summaryValues=await page.locator('dl[aria-label="Workload summary"]').evaluate(element=>Object.fromEntries([...element.children].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent])));
+ assert.deepEqual(summaryValues,{'In progress':'2','Queued':'5','Need attention':'1'});
  await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.setViewportSize({width:390,height:950});
  const limit=page.getByRole('spinbutton',{name:account.login+' maximum workers'});await limit.fill('6');assert.equal(await page.getByRole('button',{name:'Save limit',exact:true}).isDisabled(),true);await limit.fill('3');await page.getByRole('button',{name:'Save limit',exact:true}).click();await page.getByText('Worker settings updated.',{exact:true}).waitFor();assert.equal(account.worker_limit,3);
  await page.getByText('Account options',{exact:true}).click();await page.getByRole('button',{name:'Disconnect',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Keep current setup'}).click();assert.equal(requests.length,1);
@@ -103,8 +119,43 @@ try{
  let command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('-Instance'));assert.ok(!command.includes('BACKEND_PROCESSOR_SHARED_SECRET'));await dialog.getByRole('button',{name:'Ubuntu / Linux',exact:true}).click();command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('sudo bash'));await dialog.getByRole('button',{name:'Copy command',exact:true}).click();assert.equal(await page.evaluate(()=>window.__copied),command);assert.equal(requests.filter(row=>row.path==='/fixture/setup').length,1);
  setupState='online';await dialog.getByText('Worker connected',{exact:true}).waitFor({timeout:12000});await page.keyboard.press('Escape');
  await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'Revoke',exact:true}).first().click();await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(requests.filter(row=>row.action==='revoke-server').length,1);
- await page.getByRole('tab',{name:'Activity',exact:true}).click();await page.getByRole('button',{name:'System details',exact:true}).click();await page.getByRole('dialog').getByRole('heading',{name:'System details',exact:true}).waitFor();assert.equal(await page.getByRole('dialog').getByRole('button',{name:'Recovery scan'}).isVisible(),true);await page.keyboard.press('Escape');
+ await page.getByRole('tab',{name:'Activity',exact:true}).click();
+ for(const name of['Backend orchestrator','System workload','Media processing','Registration intake','Deletion cleanup','Processor workers'])assert.ok(await page.getByRole('heading',{name,exact:true}).isVisible(),name+' must remain visible inline');
+ assert.ok(await page.getByRole('button',{name:'Recovery scan'}).isVisible());assert.ok(await page.getByRole('button',{name:'View logs'}).isVisible());
+ assert.ok(await page.getByText('Last successful check',{exact:true}).isVisible());assert.ok(await page.getByText('Registration owner',{exact:true}).isVisible());
+ assert.ok(await page.getByText(/Uploaded:/).isVisible());assert.ok(await page.getByText(/Last heartbeat:/).isVisible());
+ const savedStatus=structuredClone(status);delete status.pending;delete status.processing;delete status.failed;delete status.registrationQueue;
+ status.deletionQueue={pending:7,processing:2,failed:1};
+ const cleanup=page.getByRole('heading',{name:'Deletion cleanup',exact:true}).locator('../../..');
+ await cleanup.getByText('7',{exact:true}).waitFor({timeout:6000});assert.ok(await cleanup.getByText('2',{exact:true}).isVisible());
+ Object.assign(status,savedStatus);
+
  await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.evaluate(()=>scrollTo(0,1200));await page.waitForTimeout(100);assert.equal(Math.round(await page.locator('[data-admin-navigation]').evaluate(e=>e.getBoundingClientRect().top)),64);
  for(const theme of['light','dark']){await page.goto(origin+'/full?back=1');await page.getByRole('heading',{name:'Workers',exact:true}).waitFor();await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);const full=page.locator('[data-switcher-control][aria-label="Full"]');assert.equal(await full.getAttribute('aria-current'),'page');assert.notEqual(await full.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');}
- assert.deepEqual(errors,[]);console.log('Workers UI passed six widths in both themes, all views, sticky navigation, compact avatar order, configured GitHub visibility, local setup commands, revocation, and selected Full control.');
+
+ const headingStyles=[await page.locator('h1').first().evaluate(element=>{const s=getComputedStyle(element);return{font:s.fontFamily,size:s.fontSize}})];
+ for(const route of['/admin/insights','/admin/users','/gallery-reference']){
+  await page.goto(origin+route);await page.locator('h1').first().waitFor();
+  for(const width of[320,390,768,1440,1920])for(const theme of['light','dark']){
+   await page.setViewportSize({width,height:950});await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);await page.waitForTimeout(220);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' overflow at '+width+' '+theme);
+   if([390,1440].includes(width))await page.screenshot({path:join(output,route.slice(1).replaceAll('/','-')+'-'+theme+'-'+width+'.png')});
+  }
+  if(route==='/admin/insights')for(const text of['Configuration checks','Library Stats','Photos (960)','Videos (320)','Albums (12)','Tags (84)'])assert.ok(await page.getByText(text,{exact:true}).isVisible(),text);
+  if(route==='/admin/users'){
+   assert.equal(await page.getByRole('list',{name:'Panel users'}).locator(':scope > li').count(),20);
+   assert.ok(await page.getByRole('switch',{name:'You cannot disable your own account'}).isDisabled());
+   assert.ok(await page.getByRole('switch',{name:'Jordan Lee is awaiting registration approval'}).isDisabled());
+   assert.ok(await page.getByRole('button',{name:'Manage Taylor Williams'}).isVisible());
+   await page.getByRole('button',{name:'Manage Taylor Williams'}).click();assert.equal(await page.evaluate(()=>window.__lastNavigation),'/admin/users?user=00000000-0000-4000-8000-000000000002');
+   await page.getByRole('button',{name:'Add user',exact:true}).click();assert.equal(await page.evaluate(()=>window.__lastNavigation),'/admin/users?create=true');
+  }
+  headingStyles.push(await page.locator('h1').first().evaluate(element=>{const s=getComputedStyle(element);return{font:s.fontFamily,size:s.fontSize}}));
+ }
+ for(const heading of headingStyles)assert.deepEqual(heading,headingStyles.at(-1),'Admin headings must use the public gallery heading font and size');
+ await page.goto(origin+'/admin/insights?warnings=1');await page.setViewportSize({width:320,height:950});
+ const recommendation=page.getByText('Configure meta',{exact:true}).locator('../..');
+ await recommendation.getByRole('button',{name:'Show details'}).click();assert.ok(await page.getByText('NEXT_PUBLIC_META_TITLE',{exact:true}).isVisible());assert.ok(await page.getByText('NEXT_PUBLIC_META_DESCRIPTION',{exact:true}).isVisible());
+ await recommendation.getByRole('button',{name:'Hide details'}).click();assert.equal(await page.getByText('NEXT_PUBLIC_META_TITLE',{exact:true}).count(),0);
+ assert.deepEqual(errors,[]);console.log('Admin UI passed Workers, Insights and Users at mobile/desktop widths in both themes, comparison with the public gallery header, inline worker details, user permissions/navigation, setup controls, recovery and expandable recommendations.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
