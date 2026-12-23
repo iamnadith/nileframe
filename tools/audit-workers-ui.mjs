@@ -106,6 +106,7 @@ try{
  }
  assert.equal(requests.length,0,'Reading pages must not create enrollments, dispatches or changes');
  await page.getByRole('tab',{name:'Activity',exact:true}).click();
+ await page.getByRole('progressbar').waitFor();
  const summaryValues=await page.locator('dl[aria-label="Workload summary"]').evaluate(element=>Object.fromEntries([...element.children].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent])));
  assert.deepEqual(summaryValues,{'In progress':'2','Queued':'5','Need attention':'1'});
  await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.setViewportSize({width:390,height:950});
