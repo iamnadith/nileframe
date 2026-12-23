@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Activity, ExternalLink, GitFork, Plus, RefreshCw, Server } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Activity, ExternalLink, GitFork, Server } from 'lucide-react';
+import { PATH_ADMIN_WORKERS } from '@/app/path';
+import { useRegisterAdminNavigationActions } from '../AdminNavigationActions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -51,6 +53,10 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   const generation = useRef(0);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false), [setupBusy, setSetupBusy] = useState(false);
+  const navigationActions = useMemo(() => processingEnabled
+    ? [{ id: 'add', label: 'Add worker', onClick: () => setAdding(true), disabled: setupBusy }]
+    : [], [processingEnabled, setupBusy]);
+  useRegisterAdminNavigationActions(PATH_ADMIN_WORKERS, navigationActions);
   const [notice, setNotice] = useState(authorizationResult === 'connected' ? 'GitHub account connected. Repository setup will continue automatically.' :
     authorizationResult ? 'GitHub authorization failed. Reconnect and grant repository and workflow access.' : '');
   const [confirm, setConfirm] = useState<{ title: string; description: string; payload: Record<string, unknown> }>();
@@ -86,13 +92,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   const active = inventory?.runs.filter(run => activeStates.has(run.state)) ?? [];
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
   return <div className="flex w-full min-w-0 flex-col gap-2">
-    <header className="flex items-center justify-between gap-3 pb-1">
-      <h1 className="text-xl font-semibold tracking-tight">Workers</h1>
-      <div className="flex shrink-0 items-center gap-2">
-        {processingEnabled && <Button size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" />Add worker</Button>}
-        <Button variant="outline" size="icon-sm" aria-label="Refresh" disabled={busy} onClick={() => void load()}><RefreshCw /></Button>
-      </div>
-    </header>
+    <h1 className="sr-only">Workers</h1>
     <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-4">
       <TabsList variant="default" aria-label="Worker views" className="navigation-glass h-auto! w-full justify-start gap-1 rounded-lg p-1 sm:w-fit" activateOnFocus>
         <TabsTrigger value="queue" className="navigation-item h-8 px-2 text-xs font-normal shadow-none sm:flex-none sm:px-4 sm:text-sm">Activity</TabsTrigger>
@@ -128,7 +128,6 @@ export default function WorkersConsole({ initialStatus, configuration, configura
               <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.repositories.filter(repo => repo.account_id === account.id).map(repo => <li key={repo.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
                 <div className="flex min-w-0 flex-1 basis-full items-center justify-between gap-4 sm:basis-0"><p className="min-w-0 flex-1 break-all text-sm font-medium">{repo.full_name}</p>
                   <Switch checked={repo.enabled} disabled={busy} aria-label={`Use ${repo.full_name}`} onCheckedChange={enabled => void act({ action: 'repository', account: account.id, repository: repo.id, enabled })} /></div>
-                <Button className="self-start" variant="outline" size="sm" disabled={busy} onClick={() => void act({ action: 'sync', account: account.id, repository: repo.id })}>Sync processor</Button>
               </li>)}</ul>
               <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Account options</summary>
                 <div className="flex flex-col gap-4 pt-4">

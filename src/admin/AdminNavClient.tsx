@@ -203,12 +203,12 @@ export default function AdminNavClient({
     <AppGrid data-admin-media-navigation
       contentMain={
         <div className="space-y-4">
-          <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-1 pb-1 lg:-mx-6 lg:w-[calc(100%+3rem)]">
-          <nav aria-label="Media administration" className="admin-navigation flex min-w-0 items-center rounded-md">
+          <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-2 pb-2 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+          <nav aria-label="Media administration" className="admin-navigation flex min-w-0 items-center rounded-xl">
             <MaskedScroll
               ref={viewportRef}
               data-admin-media-scroll
-              className="h-7 min-w-0 flex-1 overscroll-x-contain [&::-webkit-scrollbar]:hidden"
+              className="h-8 min-w-0 flex-1 overscroll-x-contain [&::-webkit-scrollbar]:hidden"
               hideScrollbar
               fadeSize={12}
               direction="horizontal"
@@ -218,7 +218,7 @@ export default function AdminNavClient({
                   <LinkWithLoaderBackground
                     key={href}
                     href={href}
-                    className="navigation-item relative inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-0 px-2 py-1 text-xs transition-colors sm:px-3 sm:text-sm"
+                    className="navigation-item relative inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-0 px-2 py-1 text-xs transition-colors sm:px-3 sm:text-sm"
                     aria-current={checkPathPrefix(pathname, href) ? 'page' : undefined}
                     prefetch={false}
                   >
@@ -235,7 +235,7 @@ export default function AdminNavClient({
               }}
               aria-label="Upload media"
               title="Upload media"
-              className="relative inline-flex size-7! min-h-0 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent p-0 text-main shadow-none transition-colors hover:bg-dim focus-visible:bg-dim"
+              className="relative inline-flex size-8! min-h-0 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-main shadow-none transition-colors hover:bg-dim focus-visible:bg-dim"
             >
               <span
                 aria-hidden="true"

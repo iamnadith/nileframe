@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useTransition,
@@ -35,8 +36,8 @@ import SriLankaMobileInput from '@/components/SriLankaMobileInput';
 import AdminPagination from './AdminPagination';
 import { PATH_ADMIN_USERS } from '@/app/path';
 import { goBackOrReplace } from '@/utility/back-navigation';
-import { Plus, UsersRound } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { UserRoundCheck } from 'lucide-react';
+import { useRegisterAdminNavigationActions, type AdminNavigationAction } from './AdminNavigationActions';
 import RegistrationApprovalDialog from './users/RegistrationApprovalDialog';
 
 const badgeClassName = (value: string) => clsx(
@@ -496,6 +497,12 @@ export default function AdminUsersClient({
   const closeEditor = useCallback(() => {
     goBackOrReplace(router, listPath, 'exact');
   }, [listPath, router]);
+  const navigationActions = useMemo<AdminNavigationAction[]>(() => [
+    { id: 'add', label: 'Add user', onClick: () => openEditor() },
+    ...(approvalRequired ? [{ id: 'approvals', label: 'Pending approvals', icon: UserRoundCheck,
+      onClick: () => setApprovalOpen(true) }] : []),
+  ], [approvalRequired, openEditor]);
+  useRegisterAdminNavigationActions(PATH_ADMIN_USERS, navigationActions);
 
   useEffect(() => {
     const openCreateUser = () => openEditor();
@@ -510,14 +517,7 @@ export default function AdminUsersClient({
     <AppGrid
       contentMain={
         <>
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-xl font-medium">Users</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              {approvalRequired && <Button variant="outline" onClick={() => setApprovalOpen(true)}>
-                <UsersRound data-icon="inline-start" />Pending approvals</Button>}
-              <Button onClick={() => openEditor()}><Plus data-icon="inline-start" />Add user</Button>
-            </div>
-          </div>
+          <h1 className="sr-only">Users</h1>
           {users.length === 0
             ? <div className="text-sm text-dim">No users.</div>
             : <AdminTable>

@@ -362,7 +362,7 @@ export default function AppViewSwitcher({
 
   const renderItemFull =
     <SwitcherItem
-      icon={<IconFull includeTitle={false} className="stroke-[1.5]" />}
+      icon={<IconFull includeTitle={false} className="stroke-[1.25]" />}
       ariaLabel={appText.nav.full}
       href={pathname === pathFull ? undefined : pathFull}
       hrefRef={refHrefFull}
@@ -387,7 +387,7 @@ export default function AppViewSwitcher({
         <IconGrid
           includeTitle={false}
           variant={isWideGrid ? 'wide' : 'regular'}
-          className="stroke-[1.5]"
+          className="stroke-[1.25]"
         />
       </motion.span>}
       ariaLabel={appText.nav.grid}
@@ -433,7 +433,7 @@ export default function AppViewSwitcher({
             animate={{ scale: isSearchOpening ? 0.9 : 1 }}
             transition={{ duration: 0.14, ease: 'easeOut' }}
           >
-            <IconSearch includeTitle={false} />
+            <IconSearch includeTitle={false} strokeWidth={1.25} />
           </motion.span>}
           ariaLabel={appText.nav.search}
           onClick={() => {
@@ -470,7 +470,7 @@ export default function AppViewSwitcher({
               ariaLabel="Refresh shuffle" title="Refresh shuffle"
               className="group"
               disabled={isShuffleRefreshing} ariaBusy={isShuffleRefreshing}
-              icon={<RotateCw size={17} aria-hidden="true" className={clsx(
+              icon={<RotateCw size={17} strokeWidth={1.5} aria-hidden="true" className={clsx(
                 'transition-transform duration-300 motion-reduce:transition-none',
                 isShuffleRefreshing ? 'motion-safe:animate-spin' : 'motion-safe:group-hover:rotate-45',
               )} />}

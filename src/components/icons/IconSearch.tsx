@@ -4,9 +4,11 @@ const INTRINSIC_HEIGHT = 24;
 export default function IconSearch({
   width = INTRINSIC_WIDTH,
   includeTitle = true,
+  strokeWidth = 1.5,
 }: {
   width?: number;
   includeTitle?: boolean;
+  strokeWidth?: number;
 }) {
   return (
     <svg
@@ -15,11 +17,12 @@ export default function IconSearch({
       viewBox="0 0 28 24"
       fill="none"
       stroke="currentColor"
+      strokeWidth={strokeWidth}
       xmlns="http://www.w3.org/2000/svg"
     >
       {includeTitle && <title>Search ⌘K</title>}
-      <circle cx="13.5" cy="11.5" r="4.875" strokeWidth="1.5" />
-      <path d="M17 15L21 19" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="13.5" cy="11.5" r="4.875" />
+      <path d="M17 15L21 19" strokeLinecap="round" />
     </svg>
   );
 }
