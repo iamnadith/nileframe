@@ -12,19 +12,24 @@ import { usePathname } from 'next/navigation';
 import { useAppState } from '@/app/AppState';
 import InsightsIndicatorDot from './insights/InsightsIndicatorDot';
 import LinkWithLoaderBackground from '@/components/LinkWithLoaderBackground';
+import { Server, ChartNoAxesCombined, Settings2, UsersRound } from 'lucide-react';
 
 const ADMIN_INFO_PAGES = [{
   title: 'Insights',
   path: PATH_ADMIN_INSIGHTS,
+  icon: ChartNoAxesCombined,
 }, {
   title: 'Workers',
   path: PATH_ADMIN_WORKERS,
+  icon: Server,
 }, {
   title: 'Users',
   path: PATH_ADMIN_USERS,
+  icon: UsersRound,
 }, {
   title: 'Settings',
   path: PATH_ADMIN_SETTINGS,
+  icon: Settings2,
 }];
 
 export default function AdminInfoNav() {
@@ -35,22 +40,27 @@ export default function AdminInfoNav() {
     (path !== PATH_ADMIN_SETTINGS || canManageConfiguration) &&
     (path !== PATH_ADMIN_USERS || canManageUsers));
 
+
   return (
     <nav aria-label="Administration" className="flex min-w-0">
-        <div className="flex min-w-0 items-center gap-5 sm:gap-6">
+        <div className={clsx(
+                'flex w-full min-w-0 items-center gap-1 sm:w-auto',
+        )}>
           {pages
-            .map(({ title, path }) =>
+            .map(({ title, path, icon: Icon }) =>
               <LinkWithLoaderBackground
                 key={path}
                 href={path}
                 className={clsx(
-                  'relative inline-flex h-8 min-w-0 items-center whitespace-nowrap py-1 text-xs transition-colors after:absolute after:inset-x-0 after:bottom-1 after:h-px sm:text-sm',
+                  'relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 sm:flex-none whitespace-nowrap rounded-lg px-2 py-2 text-xs transition-colors sm:px-2.5 sm:text-sm',
                   checkPathPrefix(pathname, path)
-                    ? 'text-main after:bg-current'
-                    : 'text-medium hover:text-main',
+                    ? 'bg-dim text-main font-medium'
+                    : 'text-dim hover:bg-extra-dim',
+                  'hover:text-main active:text-dim',
                 )}
                 aria-current={checkPathPrefix(pathname, path) ? 'page' : undefined}
               >
+                <Icon size={15} aria-hidden="true" className="max-sm:hidden" />
                 <span>{title}</span>
                 {path === PATH_ADMIN_INSIGHTS && insightsIndicatorStatus &&
                   <InsightsIndicatorDot

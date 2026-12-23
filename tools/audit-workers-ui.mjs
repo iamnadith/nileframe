@@ -17,9 +17,16 @@ async function captureMain(page, options) {
  await page.screenshot({...options,clip});
 }
 const initial = { revision: 1, completed: true, values: { NEXT_PUBLIC_DOMAIN: 'https://panel.example.test', GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }, configuredSecrets: [], pendingBuild: [] };
-const entry = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import ProcessingConfigurationForm from './src/admin/config/ProcessingConfigurationForm';import AdminInfoNav from './src/admin/AdminInfoNav';import AppGrid from './src/components/AppGrid';import NavClient from './src/app/NavClient';import{PROCESSING_SETTINGS_DEFAULTS}from'./src/processing/settings-schema';import Insights from './src/admin/insights/AdminAppInsightsClient';import AdminUsers from './src/admin/AdminUsersClient';import MediaHeader from './src/media/MediaHeader';
+const entry = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import WorkersConsole from './src/admin/workers/WorkersConsole';import ProcessingConfigurationForm from './src/admin/config/ProcessingConfigurationForm';import AdminInfoNav from './src/admin/AdminInfoNav';import AppGrid from './src/components/AppGrid';import NavClient from './src/app/NavClient';import{PROCESSING_SETTINGS_DEFAULTS}from'./src/processing/settings-schema';import Insights from './src/admin/insights/AdminAppInsightsClient';import AdminUsers from './src/admin/AdminUsersClient';import MediaHeader from './src/media/MediaHeader';import AdminInfoPage from './src/admin/AdminInfoPage';
 const users=Array.from({length:20},(_,i)=>({id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),name:i===0?'Alex Morgan':i===1?'Taylor Williams':i===2?'Jordan Lee':'Panel member '+(i+1),firstName:'Alex',lastName:'Morgan',email:'member'+i+'@example.test',role:i===0?'superadmin':i===1?'admin':'user',status:i===2?'disabled':'active',registrationApproval:i===2?'pending':'approved',createdAt:new Date().toISOString()}));
-function App(){const[cfg,setCfg]=useState(${JSON.stringify(initial)}),[settings,setSettings]=useState({...PROCESSING_SETTINGS_DEFAULTS});window.__applyCfg=setCfg;window.__applySettings=setSettings;const current=location.pathname;return <div className="mx-3 lg:mx-6"><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div className="sticky top-16 z-20 bg-main py-1" data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div>{current==='/admin/users'?<AdminUsers users={users} totalUsers={26} pageNumber={1} pageSize={20} currentUserId={users[0].id} currentUserRole="superadmin" creatingUser={false} approvalRequired/>:<AppGrid contentMain={<main className="admin-page w-full min-w-0 pb-8 pt-3 text-main">{current==='/admin/insights'?<><h1 className="mb-3 text-xl font-medium">Insights</h1><Insights nextVersion="16.5.1" codeMeta={{owner:'fixture',repo:'media-panel',branch:'main',urlBranch:'#',urlOwner:'#',urlRepo:'#',urlCommit:'#',didError:false}} insights={location.search?{noConfiguredMetaTitle:true,noConfiguredMetaDescription:true}:{}} usedDeprecatedEnvVars={[]} mediaStats={{mediaCount:1280,hiddenMediaCount:24,mediaCountNeedSync:0,categoriesCount:8,camerasCount:4,albumsCount:12,lensesCount:9,studiosCount:7,performersCount:25,tagsCount:84,filmsCount:3,focalLengthsCount:8,yearsCount:5,mediaCounts:{photos:960,videos:320,total:1280},mediaCountsHidden:{photos:20,videos:4,total:24}}}/></>:current==='/gallery-reference'?<MediaHeader photos={[]} entity="Video library" entityDescription="1,280 videos"/>:<WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/>}</main>}/>}</div>}createRoot(document.getElementById('app')).render(<App/>);`;
+function App(){
+ const[cfg,setCfg]=useState(${JSON.stringify(initial)}),[settings,setSettings]=useState({...PROCESSING_SETTINGS_DEFAULTS});
+ window.__applyCfg=setCfg;window.__applySettings=setSettings;
+ const current=location.pathname;
+ const details=current==='/admin/insights'?<><div className="mb-5 flex items-center justify-between gap-3"><h1 className="text-xl font-medium">Insights</h1></div><Insights nextVersion="16.5.1" codeMeta={{owner:'fixture',repo:'media-panel',branch:'main',urlBranch:'#',urlOwner:'#',urlRepo:'#',urlCommit:'#',didError:false}} insights={location.search?{noConfiguredMetaTitle:true,noConfiguredMetaDescription:true}:{}} usedDeprecatedEnvVars={[]} mediaStats={{mediaCount:1280,hiddenMediaCount:24,mediaCountNeedSync:0,categoriesCount:8,camerasCount:4,albumsCount:12,lensesCount:9,studiosCount:7,performersCount:25,tagsCount:84,filmsCount:3,focalLengthsCount:8,yearsCount:5,mediaCounts:{photos:960,videos:320,total:1280},mediaCountsHidden:{photos:20,videos:4,total:24}}}/></>:<WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/>;
+ return <div className="mx-3 lg:mx-6"><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div className="sticky top-16 z-20 bg-main py-1" data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div>{current==='/admin/users'?<main><AdminUsers users={users} totalUsers={26} pageNumber={1} pageSize={20} currentUserId={users[0].id} currentUserRole="superadmin" creatingUser={false} approvalRequired/></main>:current==='/gallery-reference'?<AppGrid contentMain={<main><MediaHeader photos={[]} entity="Video library" entityDescription="1,280 videos"/></main>}/>:<main><AdminInfoPage>{details}</AdminInfoPage></main>}</div>
+}
+createRoot(document.getElementById('app')).render(<App/>);`;
 const fixtures = {
   media: "export const formattedDateRangeForMedia=()=>({start:'2021',end:'2026',descriptionWithSpaces:'2021 - 2026'});export const titleForMedia=p=>p.title;",
   insights: "export const hasTemplateRecommendations=i=>Object.values(i).some(Boolean);",
@@ -102,8 +109,11 @@ try{
   await page.setViewportSize({width,height:950});await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);
   for(const tab of['Activity','Workers','Configuration']){
    await page.getByRole('tab',{name:tab,exact:true}).click();await page.waitForTimeout(100);
+   if(!await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)){
+    console.log(await page.locator('body *').evaluateAll(elements=>elements.filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+1||r.left<0)}).slice(0,20).map(e=>({tag:e.tagName,class:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right,text:e.textContent.slice(0,80)}))));
+    await page.screenshot({path:join(output,'overflow.png'),fullPage:true});
+   }
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Horizontal overflow: ${width} ${theme} ${tab}`);
-   assert.equal(await page.locator('[data-slot=card] [data-slot=card]').count(),0,'Worker sections must not nest cards');
    const admin=await page.getByRole('navigation',{name:'Administration'}).evaluate(element=>({scroll:element.scrollWidth,width:element.clientWidth,border:getComputedStyle(element).borderBottomWidth}));assert.ok(admin.scroll<=admin.width);assert.equal(admin.border,'0px');
    if([390,1440].includes(width))await captureMain(page,{path:join(output,`${tab.toLowerCase()}-${theme}-${width}.png`)});
   }
@@ -129,11 +139,11 @@ try{
  await page.getByRole('tab',{name:'Activity',exact:true}).click();
  for(const name of['Backend orchestrator','System workload','Media processing','Registration intake','Deletion cleanup','Processor workers'])assert.ok(await page.getByRole('heading',{name,exact:true}).isVisible(),name+' must remain visible inline');
  assert.ok(await page.getByRole('button',{name:'Recovery scan'}).isVisible());assert.ok(await page.getByRole('button',{name:'View logs'}).isVisible());
- assert.ok(await page.getByText('Last successful check',{exact:true}).isVisible());assert.ok(await page.getByText('Registration owner',{exact:true}).isVisible());
+ assert.ok(await page.getByText(/^Last successful check:/).isVisible());assert.ok(await page.getByText(/^Registration owner:/).isVisible());
  assert.ok(await page.getByText(/Uploaded:/).isVisible());assert.ok(await page.getByText(/Last heartbeat:/).isVisible());
  const savedStatus=structuredClone(status);delete status.pending;delete status.processing;delete status.failed;delete status.registrationQueue;
  status.deletionQueue={pending:7,processing:2,failed:1};
- const cleanup=page.getByRole('heading',{name:'Deletion cleanup',exact:true}).locator('xpath=ancestor::*[@data-slot="card"][1]');
+ const cleanup=page.getByRole('group',{name:'Deletion cleanup counts',exact:true});
  await cleanup.getByText('7',{exact:true}).waitFor({timeout:6000});assert.ok(await cleanup.getByText('2',{exact:true}).isVisible());
  Object.assign(status,savedStatus);
 
@@ -148,15 +158,9 @@ try{
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' overflow at '+width+' '+theme);
    if([390,1440].includes(width))await captureMain(page,{path:join(output,route.slice(1).replaceAll('/','-')+'-'+theme+'-'+width+'.png')});
   }
-  if(route==='/admin/insights'){
-   for(const text of['Configuration checks','Library Stats'])assert.ok(await page.getByRole('heading',{name:text,exact:true}).isVisible(),text);
-   for(const text of['Albums (12)','Tags (84)'])assert.ok(await page.getByLabel(text,{exact:true}).isVisible(),text);
-   const totals=await page.locator('dl[aria-label="Library totals"]').evaluate(element=>Object.fromEntries([...element.children].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent])));
-   assert.deepEqual(totals,{'Total media':'1,280','Photos':'960','Videos':'320'});
-  }
+  if(route==='/admin/insights')for(const text of ['Configuration checks','Library Stats','Photos (960)','Videos (320)','Albums (12)','Tags (84)'])assert.ok(await page.getByText(text,{exact:true}).isVisible(),text);
   if(route==='/admin/users'){
-   assert.ok(await page.getByRole('heading',{name:'Panel accounts',exact:true}).isVisible());
-   assert.equal(await page.getByRole('list',{name:'Panel users'}).locator(':scope > li').count(),20);
+   assert.equal(await page.getByRole('button',{name:/^Manage /}).count(),20);
    assert.ok(await page.getByRole('switch',{name:'You cannot disable your own account'}).isDisabled());
    assert.ok(await page.getByRole('switch',{name:'Jordan Lee is awaiting registration approval'}).isDisabled());
    assert.ok(await page.getByRole('button',{name:'Manage Taylor Williams'}).isVisible());

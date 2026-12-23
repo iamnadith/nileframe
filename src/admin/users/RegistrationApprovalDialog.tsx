@@ -2,10 +2,10 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, LoaderCircle, X } from 'lucide-react';
-import Button from '../AdminButton';
-import Badge from '../AdminStatus';
-import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
+import { Check, LoaderCircle, UsersRound, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import UserAvatar from '@/components/UserAvatar';
 import { getPendingRegistrationsAction, reviewRegistrationsAction } from '@/auth/registration-approval-actions';
@@ -58,12 +58,13 @@ function ApprovalReview({ open, onOpenChange, onReviewed, disabling = false }: A
           <LoaderCircle className="size-4 animate-spin" />Loading requests...</p>}
         {review && <>
           <p className="text-xs text-muted-foreground">{review.total} {review.total === 1 ? 'account awaiting review' : 'accounts awaiting review'}</p>
-          {review.total === 0 ? <Empty className="items-start rounded-none border-0 p-0"><EmptyHeader className="items-start text-left">
-            <EmptyTitle className="text-sm font-normal">No pending registrations</EmptyTitle>
-            <EmptyDescription className="text-xs">There are no registrations waiting for a decision.</EmptyDescription>
+          {review.total === 0 ? <Empty><EmptyHeader>
+            <EmptyMedia variant="icon"><UsersRound aria-hidden="true" /></EmptyMedia>
+            <EmptyTitle>You are all caught up</EmptyTitle>
+            <EmptyDescription>There are no registrations waiting for a decision.</EmptyDescription>
           </EmptyHeader></Empty> : <ul className="divide-y divide-border">
             {review.users.map(user => <li key={user.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
-              <UserAvatar name={user.name} email={user.email} sizeClass="size-7" textClassName="text-xs" showInitialsFallback />
+              <UserAvatar name={user.name} email={user.email} sizeClass="size-9" textClassName="text-xs" showInitialsFallback />
               <div className="min-w-0 flex-1 basis-36">
                 <p className="truncate text-sm font-medium">{user.name}</p>
                 <p className="break-all text-xs text-muted-foreground">{user.email}</p>

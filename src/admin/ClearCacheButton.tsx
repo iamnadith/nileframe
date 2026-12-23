@@ -13,7 +13,6 @@ export default function ClearCacheButton() {
       <SubmitButtonWithStatus
         icon={<BiTrash size={16} />}
         hideText="never"
-        className="h-7 min-h-0 rounded-sm px-2 py-1 text-xs shadow-none"
         onFormSubmit={invalidateSwr}
       >
         Clear Cache

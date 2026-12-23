@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   type FormEvent,
   useCallback,
   useEffect,
@@ -23,6 +24,7 @@ import {
   setUserStatusAction,
 } from '@/auth/actions';
 import AppGrid from '@/components/AppGrid';
+import AdminTable from '@/admin/AdminTable';
 import Modal from '@/components/Modal';
 import UserAvatar from '@/components/UserAvatar';
 import LoaderButton from '@/components/primitives/LoaderButton';
@@ -34,15 +36,15 @@ import AdminPagination from './AdminPagination';
 import { PATH_ADMIN_USERS } from '@/app/path';
 import { goBackOrReplace } from '@/utility/back-navigation';
 import { Plus, UsersRound } from 'lucide-react';
-import Button from './AdminButton';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import RegistrationApprovalDialog from './users/RegistrationApprovalDialog';
 
 const badgeClassName = (value: string) => clsx(
-  'shrink-0 text-xs leading-none',
+  'shrink-0 rounded-sm px-[5px] py-[3px]',
+  'text-xs leading-none uppercase',
   value === 'disabled'
-    ? 'text-destructive'
-    : 'text-medium',
+    ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+    : 'bg-gray-100 text-gray-600 dark:bg-gray-900 dark:text-gray-300',
 );
 
 function UserStatusToggle({
@@ -507,8 +509,8 @@ export default function AdminUsersClient({
   return (
     <AppGrid
       contentMain={
-        <main className="admin-page min-w-0 pb-8 pt-3 text-main">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-xl font-medium">Users</h1>
             <div className="flex flex-wrap items-center gap-2">
               {approvalRequired && <Button variant="outline" onClick={() => setApprovalOpen(true)}>
@@ -516,28 +518,29 @@ export default function AdminUsersClient({
               <Button onClick={() => openEditor()}><Plus data-icon="inline-start" />Add user</Button>
             </div>
           </div>
-          <Card size="sm">
-          <CardHeader>
-            <CardTitle as="h2" className="flex items-center gap-2"><UsersRound className="size-4 text-muted-foreground" aria-hidden="true" />Panel accounts</CardTitle>
-            <CardDescription className="text-xs">{totalUsers.toLocaleString()} {totalUsers === 1 ? 'account' : 'accounts'}</CardDescription>
-          </CardHeader>
-          <CardContent>
           {users.length === 0
             ? <div className="text-sm text-dim">No users.</div>
-            : <ul className="min-w-0 divide-y divide-medium" aria-label="Panel users">
+            : <AdminTable>
               {users.map(user =>
-                <li key={user.id} className="flex min-w-0 items-center gap-2.5 py-2.5 first:pt-0 last:pb-0">
+                <Fragment key={user.id}>
                   <UserAvatar
                     name={user.name}
                     email={user.email}
                     profileImageUrl={user.profileImageUrl}
-                    sizeClass="size-7"
+                    sizeClass="size-9"
                     textClassName="text-xs"
                     showInitialsFallback
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-                      <span className="max-w-full truncate text-main">{user.name}</span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-main">{user.name}</div>
+                      <div className="truncate text-xs text-dim">
+                        {user.email}
+                      </div>
+                    </div>
+                    <div
+                      className="hidden shrink-0 items-center gap-1.5 sm:flex"
+                    >
                       <span className={badgeClassName(user.role)}>
                         {user.role}
                       </span>
@@ -546,7 +549,6 @@ export default function AdminUsersClient({
                         {user.registrationApproval === 'pending' ? 'Pending approval' : user.status}
                       </span>}
                     </div>
-                    <div className="truncate pt-0.5 text-xs text-medium">{user.email}</div>
                   </div>
                   <div className="ml-auto flex shrink-0 items-center justify-end gap-2">
                     <UserStatusToggle
@@ -557,8 +559,8 @@ export default function AdminUsersClient({
                       type="button"
                       onClick={() => openEditor(user.id)}
                       className={clsx(
-                        'inline-flex size-7 shrink-0 items-center justify-center',
-                        'rounded-sm border border-medium bg-transparent',
+                        'inline-flex size-8 shrink-0 items-center justify-center',
+                        'rounded-md border border-medium bg-transparent',
                         'min-h-0 p-0',
                         'text-dim shadow-none transition-colors',
                         'hover:bg-dim hover:text-main active:bg-medium',
@@ -569,22 +571,17 @@ export default function AdminUsersClient({
                       <FiSettings className="block" size={15} />
                     </button>
                   </div>
-                </li>,
+                </Fragment>,
               )}
-            </ul>}
-          </CardContent>
-          {totalUsers > pageSize && <CardFooter className="bg-transparent py-2">
+            </AdminTable>}
           <AdminPagination
             page={pageNumber}
             pageSize={pageSize}
             total={totalUsers}
-            className="w-full"
             hrefForPage={targetPage => targetPage <= 1
               ? PATH_ADMIN_USERS
               : `${PATH_ADMIN_USERS}?page=${targetPage}`}
           />
-          </CardFooter>}
-          </Card>
           {(editorUser || creatingUser) &&
             <UserEditor
               key={editorUser?.id ?? 'new-user'}
@@ -594,7 +591,7 @@ export default function AdminUsersClient({
               onClose={closeEditor}
             />}
           {approvalRequired && <RegistrationApprovalDialog open={approvalOpen} onOpenChange={setApprovalOpen} />}
-        </main>
+        </>
       }
     />
   );

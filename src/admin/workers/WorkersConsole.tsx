@@ -1,12 +1,12 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, GitFork, Plus, RefreshCw } from 'lucide-react';
-import Button from '../AdminButton';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import Badge from '../AdminStatus';
+import { Badge } from '@/components/ui/badge';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Empty, EmptyDescription } from '@/components/ui/empty';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -25,16 +25,15 @@ type ServerWorker = { id: string; name: string; online: boolean; touched_at: str
 type Inventory = { accounts: Account[]; repositories: Repository[]; runs: Run[]; oauthConfigured: boolean; servers?: ServerWorker[] };
 const activeStates = new Set(['reserved', 'uncertain', 'queued', 'in_progress', 'draining']);
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not checked yet';
-const tabClassName = 'h-7 flex-none rounded-none border-0 bg-transparent px-0 py-1 text-xs font-normal shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none focus-visible:underline focus-visible:underline-offset-4 group-data-horizontal/tabs:after:bottom-0 group-data-horizontal/tabs:after:h-px';
 
 function AccountControls({ account, busy, act }: { account: Account; busy: boolean;
   act: (value: Record<string, unknown>) => Promise<void> }) {
   const [limit, setLimit] = useState(account.worker_limit);
-  return <FieldGroup className="min-w-0 w-full flex-row flex-wrap items-center gap-3 [&_label]:text-xs [&_label]:font-normal sm:w-auto">
+  return <FieldGroup className="min-w-0 w-full flex-row flex-wrap items-center gap-3 sm:w-auto sm:min-w-80">
     <Field orientation="horizontal" className="w-auto"><Switch aria-label={`Enable ${account.login} workers`}
       checked={account.enabled} disabled={busy} onCheckedChange={enabled => void act({ action: 'configure', account: account.id,
         enabled, limit: account.worker_limit })} /><FieldLabel>{account.enabled ? 'Enabled' : 'Paused'}</FieldLabel></Field>
-    <Field orientation="horizontal" className="w-auto"><FieldLabel htmlFor={`limit-${account.id}`}>Run limit</FieldLabel><Input id={`limit-${account.id}`} aria-label={`${account.login} maximum workers`} className="h-7 min-h-0 w-14 rounded-sm text-xs"
+    <Field orientation="horizontal" className="w-auto"><FieldLabel htmlFor={`limit-${account.id}`}>Run limit</FieldLabel><Input id={`limit-${account.id}`} aria-label={`${account.login} maximum workers`} className="w-16"
       type="number" min={1} max={5} value={limit} disabled={busy} onChange={event => setLimit(Number(event.target.value))} /></Field>
     <Button variant="outline" size="sm" disabled={busy || limit === account.worker_limit || !Number.isInteger(limit) || limit < 1 || limit > 5}
       onClick={() => void act({ action: 'configure', account: account.id, enabled: account.enabled, limit })}>Save limit</Button>
@@ -86,19 +85,19 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   };
   const active = inventory?.runs.filter(run => activeStates.has(run.state)) ?? [];
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
-  return <div className="flex min-w-0 flex-col gap-3">
+  return <div className="flex w-full min-w-0 flex-col gap-5">
     <header className="flex items-center justify-between gap-4">
-      <h1 className="text-xl font-medium">Workers</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Workers</h1>
       <div className="flex shrink-0 items-center gap-2">
         {processingEnabled && <Button size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" />Add worker</Button>}
         <Button variant="outline" size="icon-sm" aria-label="Refresh" disabled={busy} onClick={() => void load()}><RefreshCw /></Button>
       </div>
     </header>
-    <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-0">
-      <TabsList variant="line" aria-label="Worker views" className="gap-5 border-0 p-0 group-data-horizontal/tabs:h-7" activateOnFocus>
-        <TabsTrigger value="queue" className={tabClassName}>Activity</TabsTrigger>
-        <TabsTrigger value="accounts" className={tabClassName}>Workers</TabsTrigger>
-        {configuration && <TabsTrigger value="configuration" className={tabClassName}>Configuration</TabsTrigger>}
+    <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-4">
+      <TabsList variant="line" aria-label="Worker views" className="h-auto! w-full justify-start gap-1" activateOnFocus>
+        <TabsTrigger value="queue" className="px-1 text-xs sm:px-1.5 sm:text-sm">Activity</TabsTrigger>
+        <TabsTrigger value="accounts" className="px-1 text-xs sm:px-1.5 sm:text-sm">Workers</TabsTrigger>
+        {configuration && <TabsTrigger value="configuration" className="px-1 text-xs sm:px-1.5 sm:text-sm">Configuration</TabsTrigger>}
       </TabsList>
       {error && <Alert variant="destructive" className="mt-5"><AlertDescription>{error}</AlertDescription></Alert>}
       {readError && <Alert variant="destructive" className="mt-5"><AlertDescription>{readError}</AlertDescription></Alert>}

@@ -5,7 +5,7 @@ import { Settings2, SlidersHorizontal } from 'lucide-react';
 import { ProcessingSettings, PROCESSING_NUMBER_LIMITS } from '@/processing/settings-schema';
 import { saveProcessingSettingsAction } from '@/processing/settings-actions';
 import type { ConfigurationView } from '@/configuration/ConfigurationEditor';
-import Button from '../AdminButton';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
@@ -64,20 +64,14 @@ export default function ProcessingConfigurationForm({ settings: initial, connect
   </Field>;
   const processor = editor?.startsWith('processor'), advanced = editor?.endsWith('advanced');
   return <div className="flex min-w-0 flex-col gap-3">
-    <WorkerSection title="Backend orchestrator" description={settings.separateWorkerEnabled ? 'Cloudflare Worker' : 'Runs within this panel'}>
-      <div className="flex flex-wrap items-center gap-3">
-        <Switch id="separate-worker" aria-label="Separate backend orchestrator" checked={settings.separateWorkerEnabled} disabled={busy} onCheckedChange={enabled => save({ ...settings, separateWorkerEnabled: enabled })} />
-        {settings.separateWorkerEnabled && <><Button size="sm" variant="outline" disabled={busy} onClick={() => open('orchestrator-setup')}><Settings2 data-icon="inline-start" />Configure</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('orchestrator-advanced')}><SlidersHorizontal data-icon="inline-start" />Advanced</Button></>}
-      </div>
+    <WorkerSection title="Backend orchestrator" description={settings.separateWorkerEnabled ? 'Cloudflare Worker' : 'Runs within this panel'} action={<Switch id="separate-worker" aria-label="Separate backend orchestrator" checked={settings.separateWorkerEnabled} disabled={busy} onCheckedChange={enabled => save({ ...settings, separateWorkerEnabled: enabled })} />}>
+      {settings.separateWorkerEnabled && <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => open('orchestrator-setup')}><Settings2 data-icon="inline-start" />Configure</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('orchestrator-advanced')}><SlidersHorizontal data-icon="inline-start" />Advanced</Button></div>}
     </WorkerSection>
-    <WorkerSection title="Backend processor" description="GitHub, local or server workers">
-      <div className="flex flex-wrap items-center gap-3">
-        <Switch id="backend-processor" aria-label="Backend processor" checked={settings.videoProcessingEnabled} disabled={busy}
-          onCheckedChange={enabled => save({ ...settings, videoProcessingEnabled: enabled, ...(!enabled ? { processorRegistrationEnabled: false, processorOnlyRegistration: false } : {}) })} />
-        {settings.videoProcessingEnabled && <><Button size="sm" variant="outline" disabled={busy} onClick={() => open('processor-setup')}><Settings2 data-icon="inline-start" />Configure</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('processor-advanced')}><SlidersHorizontal data-icon="inline-start" />Advanced</Button></>}
-      </div>
+    <WorkerSection title="Backend processor" description="GitHub, local or server workers" action={<Switch id="backend-processor" aria-label="Backend processor" checked={settings.videoProcessingEnabled} disabled={busy}
+      onCheckedChange={enabled => save({ ...settings, videoProcessingEnabled: enabled, ...(!enabled ? { processorRegistrationEnabled: false, processorOnlyRegistration: false } : {}) })} />}>
+      {settings.videoProcessingEnabled && <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => open('processor-setup')}><Settings2 data-icon="inline-start" />Configure</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('processor-advanced')}><SlidersHorizontal data-icon="inline-start" />Advanced</Button></div>}
     </WorkerSection>
     {!editor && (busy || error || message) && <p role={error ? 'alert' : 'status'} className={error ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{busy ? 'Saving...' : error || message}</p>}
     <Dialog open={Boolean(editor)} onOpenChange={next => { if (!next && !busy) { setEditor(undefined); setKey(''); } }}>

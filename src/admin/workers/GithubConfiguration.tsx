@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ConfigurationEditor, { type ConfigurationView } from '@/configuration/ConfigurationEditor';
-import Button from '../AdminButton';
+import { Button } from '@/components/ui/button';
 import { GitFork } from 'lucide-react';
 
 export default function GithubConfiguration({ initial, edit = false, onBusyChange }: {
