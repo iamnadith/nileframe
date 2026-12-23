@@ -1,11 +1,11 @@
 import AdminAppConfiguration from '@/admin/config/AdminAppConfiguration';
-import AdminInfoPage from '@/admin/AdminInfoPage';
+import AppGrid from '@/components/AppGrid';
+import AdminInfoContentReady from '@/admin/AdminInfoContentReady';
 import { auth } from '@/auth/server';
 import { hasCapability } from '@/auth/permissions';
 import { notFound } from 'next/navigation';
 import AdminAppConfigurationSidebar from '@/admin/config/AdminAppConfigurationSidebar';
 import { APP_CONFIGURATION } from '@/app/config';
-import Link from 'next/link';
 
 export default async function AdminAppConfigurationPage() {
   const session = await auth();
@@ -13,14 +13,13 @@ export default async function AdminAppConfigurationPage() {
     notFound();
   }
   return (
-    <AdminInfoPage contentSide={<AdminAppConfigurationSidebar
+    <AppGrid contentSide={<AdminAppConfigurationSidebar
       areInternalToolsEnabled={APP_CONFIGURATION.areInternalToolsEnabled}
-    />}>
-      <h1 className="mb-5 text-xl font-medium">Settings</h1>
-      <Link href="/admin/settings/access" className="underline">
-        Nileframe Access settings
-      </Link>
-      <AdminAppConfiguration />
-    </AdminInfoPage>
+    />} contentMain={
+      <main aria-label="Panel settings" className="flex min-w-0 justify-center pb-10 pt-3 text-main">
+        <AdminAppConfiguration />
+        <AdminInfoContentReady />
+      </main>
+    } />
   );
 }

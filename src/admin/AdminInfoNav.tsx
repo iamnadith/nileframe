@@ -41,7 +41,8 @@ export default function AdminInfoNav() {
 
 
   return (
-    <nav aria-label="Administration" className="admin-navigation navigation-glass -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+    <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-1 pb-1 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+      <nav aria-label="Administration" className="admin-navigation flex min-w-0 rounded-md">
         <div className="flex w-full min-w-0 items-center">
           {pages
             .map(({ title, path, icon: Icon }) =>
@@ -61,6 +62,7 @@ export default function AdminInfoNav() {
                   />}
               </LinkWithLoaderBackground>)}
         </div>
-    </nav>
+      </nav>
+    </div>
   );
 }

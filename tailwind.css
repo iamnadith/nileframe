@@ -740,6 +740,13 @@ html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(b
 
 /* Admin navigation remains independent from the site header. */
 .navigation-glass { background-color: var(--background); }
+.admin-header-continuation,
+[data-site-header][data-admin-header] {
+  --admin-control-fill: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.admin-header-continuation .admin-navigation {
+  background-color: var(--admin-control-fill);
+}
 
 .navigation-glass .navigation-item {
   color: color-mix(in oklab, var(--foreground) 70%, transparent);
@@ -783,9 +790,6 @@ html[data-header-glassy="true"] :is([data-site-header][data-admin-header], .navi
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
   }
-  html[data-header-glassy="true"] .navigation-glass.admin-navigation {
-    background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
-  }
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-header-glassy="true"] :is([data-site-header][data-admin-header], .navigation-glass) {
@@ -805,6 +809,9 @@ html[data-header-glassy="true"] :is(.site-header-glass, .site-header-menu) {
     --site-header-glass-fill: color-mix(in oklab, var(--background) 32%, transparent);
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
+  }
+  html[data-header-glassy="true"] :where([data-site-header][data-admin-header]) .site-header-glass {
+    --site-header-glass-fill: var(--admin-control-fill);
   }
 }
 

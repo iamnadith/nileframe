@@ -362,7 +362,7 @@ export default function AppViewSwitcher({
 
   const renderItemFull =
     <SwitcherItem
-      icon={<IconFull includeTitle={false} />}
+      icon={<IconFull includeTitle={false} className="stroke-[1.5]" />}
       ariaLabel={appText.nav.full}
       href={pathname === pathFull ? undefined : pathFull}
       hrefRef={refHrefFull}
@@ -387,6 +387,7 @@ export default function AppViewSwitcher({
         <IconGrid
           includeTitle={false}
           variant={isWideGrid ? 'wide' : 'regular'}
+          className="stroke-[1.5]"
         />
       </motion.span>}
       ariaLabel={appText.nav.grid}

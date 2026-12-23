@@ -25,6 +25,7 @@ import { usePathname } from 'next/navigation';
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { FaRegClock } from 'react-icons/fa';
@@ -176,34 +177,49 @@ export default function AdminNavClient({
     tagsCount,
   ]);
 
+  const viewportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const revealSelection = () => {
+      const active = viewport.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!active) return;
+      const bounds = viewport.getBoundingClientRect();
+      const target = active.getBoundingClientRect();
+      if (target.left < bounds.left + 12) {
+        viewport.scrollLeft += target.left - bounds.left - 12;
+      } else if (target.right > bounds.right - 12) {
+        viewport.scrollLeft += target.right - bounds.right + 12;
+      }
+    };
+    revealSelection();
+    const observer = typeof ResizeObserver === 'undefined'
+      ? undefined : new ResizeObserver(revealSelection);
+    observer?.observe(viewport);
+    return () => observer?.disconnect();
+  }, [pathname]);
+
   return (
     <AppGrid data-admin-media-navigation
       contentMain={
         <div className="space-y-4">
-          <div className={clsx(
-            'flex gap-2 pb-3',
-            'border-b border-gray-200 dark:border-gray-800',
-            'min-w-0',
-          )}>
+          <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-1 pb-1 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+          <nav aria-label="Media administration" className="admin-navigation flex min-w-0 items-center rounded-md">
             <MaskedScroll
-              className="grow min-w-0 -mx-1"
+              ref={viewportRef}
+              data-admin-media-scroll
+              className="h-7 min-w-0 flex-1 overscroll-x-contain [&::-webkit-scrollbar]:hidden"
+              hideScrollbar
+              fadeSize={12}
               direction="horizontal"
             >
-              <div className={clsx(
-                'flex min-w-max items-center gap-0.5 px-1',
-                'md:gap-1.5',
-              )}>
+              <div className="flex min-w-max items-center">
                 {navItems.map(({ label, href, count }) =>
                   <LinkWithLoaderBackground
-                    key={label}
+                    key={href}
                     href={href}
-                    className={clsx(
-                      'inline-flex shrink-0 whitespace-nowrap gap-0.5',
-                      checkPathPrefix(pathname, href)
-                        ? 'font-bold'
-                        : 'text-dim',
-                      'hover:text-main active:text-medium',
-                    )}
+                    className="navigation-item relative inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-0 px-2 py-1 text-xs transition-colors sm:px-3 sm:text-sm"
+                    aria-current={checkPathPrefix(pathname, href) ? 'page' : undefined}
                     prefetch={false}
                   >
                     <span>{label}</span>
@@ -219,13 +235,7 @@ export default function AdminNavClient({
               }}
               aria-label="Upload media"
               title="Upload media"
-              className={clsx(
-                'relative inline-flex self-center items-center justify-center',
-                'size-5! rounded-full border border-main',
-                'bg-dim hover:bg-medium active:bg-extra-dim',
-                'text-main shadow-sm',
-                'transition-colors',
-              )}
+              className="relative inline-flex size-7! min-h-0 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent p-0 text-main shadow-none transition-colors hover:bg-dim focus-visible:bg-dim"
             >
               <span
                 aria-hidden="true"
@@ -245,6 +255,7 @@ export default function AdminNavClient({
               />
             </button>
 
+          </nav>
           </div>
           {shouldShowBanner &&
             <Note icon={<FaRegClock className="shrink-0" />}>

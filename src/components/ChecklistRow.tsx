@@ -11,6 +11,7 @@ export default function ChecklistRow({
   optional,
   showWarning,
   experimental,
+  action,
   children,
 }: {
   title: string
@@ -19,6 +20,7 @@ export default function ChecklistRow({
   optional?: boolean
   showWarning?: boolean
   experimental?: boolean
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -32,13 +34,16 @@ export default function ChecklistRow({
         loading={isPending}
       />}
       content={<>
-        <div className={clsx(
-          'flex flex-wrap items-center gap-2 pb-0.5',
-          'font-bold text-main',
-        )}>
-          {title}
-          {experimental &&
-            <ExperimentalBadge className="translate-y-[0.5px]" />}
+        <div data-setting-title-row className="flex min-w-0 items-start justify-between gap-2 pb-0.5">
+          <div className={clsx(
+            'flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-2',
+            'font-bold text-main',
+          )}>
+            {title}
+            {experimental &&
+              <ExperimentalBadge className="translate-y-[0.5px]" />}
+          </div>
+          {action && <div className="flex min-h-7 shrink-0 items-center justify-end gap-2">{action}</div>}
         </div>
         <div className="leading-relaxed text-medium space-y-1.5">
           {children}

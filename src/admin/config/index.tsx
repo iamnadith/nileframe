@@ -8,6 +8,7 @@ import { PiPaintBrushHousehold } from 'react-icons/pi';
 import { RiSpeedMiniLine } from 'react-icons/ri';
 import { TbBrandGoogleAnalytics } from 'react-icons/tb';
 import { LuWorkflow } from 'react-icons/lu';
+import { IoLink } from 'react-icons/io5';
 
 export interface AdminConfigSection {
   title: string;
@@ -28,6 +29,10 @@ const ADMIN_CONFIG_SECTIONS = [{
   title: 'Authentication',
   required: true,
   icon: <BiLockAlt size={16} />,
+}, {
+  title: 'Nileframe Access',
+  required: false,
+  icon: <IoLink size={17} />,
 }, {
   title: 'Content',
   required: true,

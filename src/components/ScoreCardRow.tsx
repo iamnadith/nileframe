@@ -44,7 +44,7 @@ export default function ScoreCardRow({
         {icon}
       </div>
       <div className={clsx(
-        compact ? 'min-w-0 grow py-0.5 text-sm' : 'grow space-y-2 py-1.5 w-full overflow-auto',
+        compact ? 'min-w-0 grow py-0.5 text-sm' : 'min-w-0 grow space-y-2 py-1.5 w-full [overflow-wrap:anywhere]',
         // Allowing expanded content to flow under expand button
         !compact && expandContent && isExpanded && '-mr-6',
       )}>

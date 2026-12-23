@@ -100,13 +100,14 @@ export function MediaDetailSkeleton() {
 }
 
 export function AdminNavSkeleton() {
-  return <div className="flex flex-wrap items-center gap-2" aria-busy="true">
-    <Skeleton className="h-9 w-24" />
-    <Skeleton className="h-9 w-28" />
-    <Skeleton className="h-9 w-20" />
-    <Skeleton className="h-9 w-24" />
-    <Skeleton className="h-9 w-16" />
-  </div>;
+  return <AppGrid contentMain={
+    <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-1 pb-1 lg:-mx-6 lg:w-[calc(100%+3rem)]" aria-busy="true">
+      <div className="flex h-7 min-w-0 items-center gap-1 overflow-hidden">
+        {['w-24', 'w-28', 'w-20', 'w-24', 'w-16'].map((width, index) =>
+          <Skeleton key={index} className={clsx('h-7 shrink-0 rounded-sm', width)} />)}
+      </div>
+    </div>
+  } />;
 }
 
 export function AdminPageSkeleton() {
