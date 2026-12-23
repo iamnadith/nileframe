@@ -738,7 +738,7 @@ html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(b
   color: var(--foreground);
 }
 
-/* The page header and the independent tab bars share a glass surface. */
+/* Admin navigation remains independent from the site header. */
 .navigation-glass { background-color: var(--background); }
 
 .navigation-glass .navigation-item {
@@ -761,18 +761,33 @@ html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(b
   box-shadow: none;
   border-color: color-mix(in oklab, var(--foreground) 45%, transparent);
 }
-html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
+.admin-navigation .navigation-item[aria-current="page"] {
+  color: var(--background);
+  background-color: var(--foreground);
+}
+.admin-navigation .navigation-item:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+/* Public headers retain their original transparent, unfiltered background. */
+html[data-header-glassy="true"] [data-site-header] {
+  background-color: transparent;
+}
+html[data-header-glassy="true"] :is([data-site-header][data-admin-header], .navigation-glass) {
   background-color: color-mix(in oklab, var(--background) 90%, transparent);
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
-    background-color: color-mix(in oklab, var(--background) 76%, transparent);
+  html[data-header-glassy="true"] :is([data-site-header][data-admin-header], .navigation-glass) {
+    background-color: transparent;
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
   }
+  html[data-header-glassy="true"] .navigation-glass.admin-navigation {
+    background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
-  html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
+  html[data-header-glassy="true"] :is([data-site-header][data-admin-header], .navigation-glass) {
     background-color: var(--background);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -786,7 +801,7 @@ html[data-header-glassy="true"] :is(.site-header-glass, .site-header-menu) {
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-header-glassy="true"] :is(.site-header-glass, .site-header-menu) {
-    --site-header-glass-fill: color-mix(in oklab, var(--background) 64%, transparent);
+    --site-header-glass-fill: color-mix(in oklab, var(--background) 32%, transparent);
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
   }

@@ -41,14 +41,14 @@ export default function AdminInfoNav() {
 
 
   return (
-    <nav aria-label="Administration" className="navigation-glass flex min-w-0 rounded-lg p-1">
-        <div className="flex w-full min-w-0 items-center gap-1">
+    <nav aria-label="Administration" className="admin-navigation navigation-glass -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 border-b border-foreground/15 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+        <div className="flex w-full min-w-0 items-center">
           {pages
             .map(({ title, path, icon: Icon }) =>
               <LinkWithLoaderBackground
                 key={path}
                 href={path}
-                className="navigation-item relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 py-1 text-xs transition-colors sm:flex-none sm:px-3 sm:text-sm"
+                className="navigation-item relative inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-0 px-2 py-1 text-xs transition-colors sm:px-3 sm:text-sm"
                 aria-current={checkPathPrefix(pathname, path) ? 'page' : undefined}
               >
                 <Icon size={15} aria-hidden="true" className="max-sm:hidden" />

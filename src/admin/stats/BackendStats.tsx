@@ -276,11 +276,6 @@ export default function BackendStats({
   const hasMetrics = Boolean(snapshot && (typeof snapshot.pending === 'number' || snapshot.registrationQueue));
   const metricValue = (value?: number) => value ?? (hasMetrics ? 0 : undefined);
   const lastCheck = statusState.lastConnected?.checkedAt || (latest?.connected ? latest.checkedAt : undefined);
-  const workloadSummary = [
-    ['In progress', hasMetrics ? (snapshot?.processing ?? 0) + (registrationQueue.registering ?? 0) + (deletionQueue.processing ?? 0) : undefined],
-    ['Queued', hasMetrics ? (snapshot?.pending ?? 0) + (registrationQueue.detected ?? 0) + (deletionQueue.pending ?? 0) : undefined],
-    ['Need attention', hasMetrics ? (snapshot?.failed ?? 0) + (registrationQueue.error ?? 0) + (deletionQueue.failed ?? 0) : undefined],
-  ] as const;
 
   return <div className="flex w-full min-w-0 flex-col gap-5">
     <ScoreCard title={<h2>Backend orchestrator</h2>}>
@@ -343,7 +338,6 @@ export default function BackendStats({
     </ScoreCard>
 
     <ScoreCard title={<h2>System workload</h2>}>
-      <ScoreCardRow icon={<FiActivity size={17} />} content={<dl aria-label="Workload summary" className="grid grid-cols-3 gap-3 py-1">{workloadSummary.map(([label,value])=><div key={label} className="flex min-w-0 flex-col gap-1"><dt className="text-xs text-dim">{label}</dt><dd className="order-first text-xl font-medium text-main">{value ?? '-'}</dd></div>)}</dl>} />
       <div className="grid min-w-0 divide-y divide-border xl:grid-cols-3 xl:divide-x xl:divide-y-0">
       <ScoreCardRow compact className="min-w-0 p-3"
         icon={<FiActivity size={17} />}

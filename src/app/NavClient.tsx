@@ -387,11 +387,13 @@ export default function NavClient({
           <nav
             ref={ref}
             data-site-header
+            data-admin-header={isPathAdmin(pathname) || undefined}
             className={clsx(
-              'site-header-row w-full flex items-center bg-main',
+              'site-header-row flex items-center bg-main',
               'min-h-[4rem]',
-              // Keep both appearance modes aligned with the page content.
-              'px-1 md:-mx-1 md:w-[calc(100%+8px)] md:px-2',
+              isPathAdmin(pathname)
+                ? '-mx-3 w-[calc(100%+1.5rem)] px-4 lg:-mx-6 lg:w-[calc(100%+3rem)] lg:px-7'
+                : 'w-full px-1 md:-mx-1 md:w-[calc(100%+8px)] md:px-2',
               classNameStickyNav,
             )}>
             <AppViewSwitcher
@@ -405,7 +407,7 @@ export default function NavClient({
                 if (isOpen) { setIsAvatarMenuOpen(false); }
               }}
             />
-            <div className="site-header-account shrink-0 pl-3 sm:pl-4">
+            <div className="site-header-account shrink-0 pl-2 sm:pl-4">
               {avatarDropdown}
             </div>
           </nav>
