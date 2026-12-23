@@ -1,6 +1,7 @@
 'use client';
 
 import ScoreCard from '../AdminSection';
+import { CircleCheck, GitBranch, LibraryBig, Settings2 } from 'lucide-react';
 import BaseScoreCardRow from '@/components/ScoreCardRow';
 import { formattedDateRangeForMedia } from '@/media';
 import {
@@ -50,10 +51,8 @@ import IconCamera from '@/components/icons/IconCamera';
 import IconFilm from '@/components/icons/IconFilm';
 import IconFocalLength from '@/components/icons/IconFocalLength';
 import IconTag from '@/components/icons/IconTag';
-import IconMedia from '@/components/icons/IconMedia';
 import IconAlbum from '@/components/icons/IconAlbum';
 import IconYear from '@/components/icons/IconYear';
-import { LuPlay } from 'react-icons/lu';
 import { HiOutlineDocumentText } from 'react-icons/hi';
 import { type ComponentProps, ReactNode } from 'react';
 import MaskedScroll from '@/components/MaskedScroll';
@@ -92,10 +91,14 @@ const renderLabeledEnvVar = (
       :<EnvVar {...{ variable, value }} />}
   </div>;
 
-const libraryCountLabel = (
-  count: number,
-  collectionLabel: string,
-) => `${capitalizeWords(collectionLabel)} (${count})`;
+function LibraryCount({ count, label, icon }: { count: number; label: string; icon: ReactNode }) {
+  if (count <= 0) return null;
+  return <div aria-label={capitalizeWords(label) + ' (' + count + ')'} className="flex min-w-0 items-center gap-2 text-xs">
+    <span className="flex size-4 shrink-0 items-center justify-center text-medium" aria-hidden="true">{icon}</span>
+    <dt className="min-w-0 flex-1 text-medium">{capitalizeWords(label)}</dt>
+    <dd className="shrink-0 tabular-nums">{count.toLocaleString()}</dd>
+  </div>;
+}
 
 const renderHighlightText = (
   text: string,
@@ -133,6 +136,8 @@ export default function AdminAppInsightsClient({
   insights,
   usedDeprecatedEnvVars,
   mediaStats: {
+    mediaCount,
+    hiddenMediaCount,
     mediaCountNeedSync,
     categoriesCount,
     camerasCount,
@@ -190,9 +195,51 @@ export default function AdminAppInsightsClient({
     />;
 
   return (
-    <div className="flex w-full min-w-0 flex-col divide-y divide-medium">
+    <div className="grid w-full min-w-0 items-start gap-3 lg:grid-cols-2">
+      <ScoreCard title="Library Stats" icon={LibraryBig} className="lg:col-span-2" action={(mediaCountsHidden?.total ?? hiddenMediaCount) > 0 ? <span className="text-xs text-medium">{(mediaCountsHidden?.total ?? hiddenMediaCount).toLocaleString()} hidden</span> : undefined}>
+        <dl aria-label="Library totals" className="mb-3 grid grid-cols-3 divide-x divide-medium border-b border-border pb-4">
+          {[['Total media', mediaCounts?.total ?? mediaCount], ['Photos', mediaCounts?.photos], ['Videos', mediaCounts?.videos]].map(([label, count]) => <div key={label} className="flex min-w-0 flex-col gap-1 px-3 first:pl-0 last:pr-0 sm:px-5"><dt className="text-xs text-medium">{label}</dt><dd className="text-2xl font-medium leading-tight tabular-nums">{typeof count === 'number' ? count.toLocaleString() : '-'}</dd></div>)}
+        </dl>
+        {(mediaNeedSync || debug) && <ScoreCardRow
+          icon={<LiaBroomSolid
+            size={19}
+            className={clsx(
+              'translate-y-[-2px]',
+              TEXT_COLOR_BLUE,
+            )}
+          />}
+          content={<>
+            {renderHighlightText(
+              pluralize(
+                mediaCountNeedSync || DEBUG_MEDIA_NEED_SYNC_COUNT,
+                'photo',
+              ),
+              'blue',
+            )}
+            {' '}
+            with updates
+            {renderTooltipContent(<>
+              Missing data or AI&#8209;generated text
+            </>)}
+          </>}
+          expandPath={PATH_ADMIN_MEDIA_UPDATES}
+        />}
+        <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 sm:gap-x-6" aria-label="Library collections">
+          <LibraryCount count={yearsCount} label="years" icon={<IconYear size={14} />} />
+          <LibraryCount count={albumsCount} label="albums" icon={<IconAlbum size={14} />} />
+          <LibraryCount count={categoriesCount} label="categories" icon={<IconTag size={14} />} />
+          <LibraryCount count={studiosCount} label="studios" icon={<FaBuilding size={14} />} />
+          <LibraryCount count={performersCount} label="performers" icon={<FaUsers size={14} />} />
+          <LibraryCount count={camerasCount} label="cameras" icon={<IconCamera size={14} />} />
+          <LibraryCount count={lensesCount} label="lenses" icon={<IconLens size={14} />} />
+          <LibraryCount count={tagsCount} label="tags" icon={<IconTag size={14} />} />
+          <LibraryCount count={filmsCount} label="films" icon={<IconFilm size={14} />} />
+          <LibraryCount count={focalLengthsCount} label="focal lengths" icon={<IconFocalLength size={14} />} />
+        </dl>
+        {descriptionWithSpaces && <p className="mt-4 flex items-center gap-2 text-xs text-medium"><FaRegCalendar size={13} aria-hidden="true" />{descriptionWithSpaces}</p>}
+      </ScoreCard>
       {(codeMeta || debug) && <>
-        <ScoreCard title="Source code">
+        <ScoreCard title="Source code" icon={GitBranch} className="h-full">
           {(codeMeta?.didError || debug) &&
             <ScoreCardRow
               icon={<IoSyncCircle
@@ -309,7 +356,7 @@ export default function AdminAppInsightsClient({
           />
         </ScoreCard>
       </>}
-      <ScoreCard title="Configuration checks">
+      <ScoreCard title="Configuration checks" icon={Settings2} className={codeMeta || debug ? 'h-full' : 'lg:col-span-2'}>
         {(hasTemplateRecommendations(insights) || debug)
           ? <>
             {(deprecatedEnvVars || debug) && <ScoreCardRow
@@ -442,110 +489,7 @@ export default function AdminAppInsightsClient({
               </>}
             />}
           </>
-          : <Empty className="items-start rounded-none border-0 p-0"><EmptyDescription className="text-xs">No outstanding recommendations.</EmptyDescription></Empty>}
-      </ScoreCard>
-      <ScoreCard title="Library Stats">
-        <div className="grid min-w-0 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
-        {(mediaNeedSync || debug) && <ScoreCardRow
-          icon={<LiaBroomSolid
-            size={19}
-            className={clsx(
-              'translate-y-[-2px]',
-              TEXT_COLOR_BLUE,
-            )}
-          />}
-          content={<>
-            {renderHighlightText(
-              pluralize(
-                mediaCountNeedSync || DEBUG_MEDIA_NEED_SYNC_COUNT,
-                'photo',
-              ),
-              'blue',
-            )}
-            {' '}
-            with updates
-            {renderTooltipContent(<>
-              Missing data or AI&#8209;generated text
-            </>)}
-          </>}
-          expandPath={PATH_ADMIN_MEDIA_UPDATES}
-        />}
-        {mediaCounts?.photos && mediaCounts.videos ? <ScoreCardRow
-          icon={<IconMedia
-            size={15}
-            className="translate-y-[0.5px]"
-          />}
-          content={<>
-            {libraryCountLabel(mediaCounts.total, 'media')}
-            {mediaCountsHidden && mediaCountsHidden.total > 0
-              ? ` (${mediaCountsHidden.total} hidden)`
-              : ''}
-          </>}
-        /> : null}
-        {mediaCounts?.photos ? <ScoreCardRow
-          icon={<IconMedia size={15} className="translate-y-[0.5px]" />}
-          content={libraryCountLabel(mediaCounts.photos, 'photos')}
-        /> : null}
-        {mediaCounts?.videos ? <ScoreCardRow
-          icon={<LuPlay size={14} className="translate-y-[1px]" />}
-          content={libraryCountLabel(mediaCounts.videos, 'videos')}
-        /> : null}
-        {yearsCount > 0 && <ScoreCardRow
-          icon={<IconYear size={15} />}
-          content={libraryCountLabel(yearsCount, 'years')}
-        />}
-        {albumsCount > 0 && <ScoreCardRow
-          icon={<IconAlbum size={15} />}
-          content={libraryCountLabel(albumsCount, 'albums')}
-        />}
-        {categoriesCount > 0 && <ScoreCardRow
-          icon={<IconTag
-            size={15}
-            className="translate-x-[1px] translate-y-[1px]"
-          />}
-          content={libraryCountLabel(categoriesCount, 'categories')}
-        />}
-        {studiosCount > 0 && <ScoreCardRow
-          icon={<FaBuilding size={14} />}
-          content={libraryCountLabel(studiosCount, 'studios')}
-        />}
-        {performersCount > 0 && <ScoreCardRow
-          icon={<FaUsers size={15} />}
-          content={libraryCountLabel(performersCount, 'performers')}
-        />}
-        {camerasCount > 0 && <ScoreCardRow
-          icon={<IconCamera size={15} className="translate-y-[0.5px]" />}
-          content={libraryCountLabel(camerasCount, 'cameras')}
-        />}
-        {lensesCount > 0 && <ScoreCardRow
-          icon={<IconLens size={15} className="translate-y-[0.5px]" />}
-          content={libraryCountLabel(lensesCount, 'lenses')}
-        />}
-        {tagsCount > 0 && <ScoreCardRow
-          icon={<IconTag
-            size={15}
-            className="translate-x-[1px] translate-y-[1px]"
-          />}
-          content={libraryCountLabel(tagsCount, 'tags')}
-        />}
-
-        {filmsCount > 0 && <ScoreCardRow
-          icon={<IconFilm size={15} />}
-          content={libraryCountLabel(filmsCount, 'films')}
-        />}
-        {focalLengthsCount > 0 && <ScoreCardRow
-          icon={<IconFocalLength size={14} />}
-          content={libraryCountLabel(focalLengthsCount, 'focal lengths')}
-        />}
-        {descriptionWithSpaces && <ScoreCardRow
-          className="sm:col-span-2 xl:col-span-3"
-          icon={<FaRegCalendar
-            size={13}
-            className="translate-y-[1.5px]"
-          />}
-          content={descriptionWithSpaces}
-        />}
-        </div>
+          : <Empty className="items-start rounded-none border-0 p-0"><EmptyDescription className="flex items-center gap-2 text-xs"><CircleCheck className="size-4 shrink-0" aria-hidden="true" />No outstanding recommendations.</EmptyDescription></Empty>}
       </ScoreCard>
     </div>
   );

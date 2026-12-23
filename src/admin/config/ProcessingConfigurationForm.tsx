@@ -8,7 +8,6 @@ import type { ConfigurationView } from '@/configuration/ConfigurationEditor';
 import Button from '../AdminButton';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Separator } from '@/components/ui/separator';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import WorkerSection from '../workers/WorkerSection';
@@ -64,7 +63,7 @@ export default function ProcessingConfigurationForm({ settings: initial, connect
         ...(name === 'processorRegistrationEnabled' && !checked ? { processorOnlyRegistration: false } : {}) }))} />
   </Field>;
   const processor = editor?.startsWith('processor'), advanced = editor?.endsWith('advanced');
-  return <div className="flex min-w-0 flex-col">
+  return <div className="flex min-w-0 flex-col gap-3">
     <WorkerSection title="Backend orchestrator" description={settings.separateWorkerEnabled ? 'Cloudflare Worker' : 'Runs within this panel'}>
       <div className="flex flex-wrap items-center gap-3">
         <Switch id="separate-worker" aria-label="Separate backend orchestrator" checked={settings.separateWorkerEnabled} disabled={busy} onCheckedChange={enabled => save({ ...settings, separateWorkerEnabled: enabled })} />
@@ -72,7 +71,6 @@ export default function ProcessingConfigurationForm({ settings: initial, connect
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('orchestrator-advanced')}><SlidersHorizontal data-icon="inline-start" />Advanced</Button></>}
       </div>
     </WorkerSection>
-    <Separator />
     <WorkerSection title="Backend processor" description="GitHub, local or server workers">
       <div className="flex flex-wrap items-center gap-3">
         <Switch id="backend-processor" aria-label="Backend processor" checked={settings.videoProcessingEnabled} disabled={busy}

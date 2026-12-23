@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { FileText, List, Loader2, RefreshCw } from 'lucide-react';
+import { Activity, FileCheck2, FileText, List, Loader2, RefreshCw, Server, Trash2, type LucideIcon } from 'lucide-react';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { cn } from '@/lib/utils';
 import Button from '../AdminButton';
 import Badge from '../AdminStatus';
 import { Progress } from '@/components/ui/progress';
@@ -37,20 +39,21 @@ const getProcessingProgress = (note?: string) => {
   };
 };
 
-function WorkloadRow({ title, description, values, action }: {
-  title: string; description?: string; values: [string, number | undefined][]; action?: ReactNode;
+function WorkloadRow({ title, values, action, icon: Icon }: {
+  title: string; values: [string, number | undefined][]; action?: ReactNode; icon: LucideIcon;
 }) {
-  return <div className="flex min-w-0 flex-col gap-2">
-    <div className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 flex-col gap-1"><h3 className="text-xs font-medium">{title}</h3>
-        {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}</div>
-      {action}
-    </div>
+  return <Card size="sm" className="h-full min-w-0">
+    <CardHeader>
+      <CardTitle className="flex items-center gap-2"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{title}</CardTitle>
+      {action && <CardAction>{action}</CardAction>}
+    </CardHeader>
+    <CardContent>
     <dl className="grid grid-cols-3 gap-3">{values.map(([label, value]) => <div key={label} className="flex min-w-0 flex-col gap-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm font-medium tabular-nums">{value ?? '-'}</dd>
+      <dd className="text-2xl font-medium leading-tight tabular-nums">{value ?? '-'}</dd>
     </div>)}</dl>
-  </div>;
+    </CardContent>
+  </Card>;
 }
 
 export default function BackendStats({
@@ -284,8 +287,8 @@ export default function BackendStats({
     ['Need attention', hasMetrics ? (snapshot?.failed ?? 0) + (registrationQueue.error ?? 0) + (deletionQueue.failed ?? 0) : undefined],
   ] as const;
 
-  return <div className="flex min-w-0 flex-col divide-y divide-medium">
-    <WorkerSection title="Backend orchestrator" action={<div className="flex flex-wrap items-center gap-2">
+  return <div className="flex min-w-0 flex-col gap-4">
+    <WorkerSection title="Backend orchestrator" icon={Server} action={<div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" onClick={() => setIsLogsOpen(true)}><FileText data-icon="inline-start" />View logs</Button>
       <Button variant="ghost" onClick={() => void runRecoveryScan()} disabled={isRecoveryRunning}>
         {isRecoveryRunning ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <RefreshCw data-icon="inline-start" />}Recovery scan
@@ -307,25 +310,27 @@ export default function BackendStats({
         {recoveryMessage && <p role="status" className="text-xs text-medium">{recoveryMessage}</p>}
       </div>
     </WorkerSection>
-    <WorkerSection title="System workload" action={<dl aria-label="Workload summary" className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+    <section className="min-w-0">
+    <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-sm font-medium">System workload</h2><dl aria-label="Workload summary" className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       {workloadSummary.map(([label, value]) => <div key={label} className="flex gap-1.5"><dt className="text-medium">{label}</dt><dd>{value ?? '-'}</dd></div>)}
-    </dl>}>
-      <div className="grid gap-4 sm:grid-cols-3 sm:gap-6">
-        <WorkloadRow title="Media processing"
+    </dl></header>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <WorkloadRow title="Media processing" icon={Activity}
           values={[["Pending", metric(snapshot?.pending)], ["Processing", metric(snapshot?.processing)], ["Failed", metric(snapshot?.failed)]]}
           action={Boolean(snapshot?.failed) && <Button variant="ghost" size="xs" disabled={Boolean(retryingFailedType)} onClick={() => void retryAllFailed('processing')}>
             {retryingFailedType === 'processing' && <Loader2 data-icon="inline-start" className="animate-spin" />}Retry all
           </Button>} />
-        <WorkloadRow title="Registration intake"
+        <WorkloadRow title="Registration intake" icon={FileCheck2}
           values={[["Detected", metric(registrationQueue.detected)], ["Registering", metric(registrationQueue.registering)], ["Failed", metric(registrationQueue.error)]]}
           action={Boolean(registrationQueue.error) && <Button variant="ghost" size="xs" disabled={Boolean(retryingFailedType)} onClick={() => void retryAllFailed('registration')}>
             {retryingFailedType === 'registration' && <Loader2 data-icon="inline-start" className="animate-spin" />}Retry all
           </Button>} />
-        <WorkloadRow title="Deletion cleanup"
+        <WorkloadRow title="Deletion cleanup" icon={Trash2}
           values={[["Pending", metric(deletionQueue.pending)], ["Deleting", metric(deletionQueue.processing)], ["Failed", metric(deletionQueue.failed)]]} />
       </div>
-    </WorkerSection>
-    {hasProcessingQueue && <WorkerSection title="Media processing activity" action={<Button variant="ghost" onClick={() => setQueueModal('processing')}><List data-icon="inline-start" />View all</Button>}>
+    </section>
+    {(hasProcessingQueue || hasRegistrationQueue) && <div className={cn('grid min-w-0 gap-3', hasProcessingQueue && hasRegistrationQueue && 'lg:grid-cols-2')}>
+    {hasProcessingQueue && <WorkerSection title="Media processing activity" icon={Activity} action={<Button variant="ghost" onClick={() => setQueueModal('processing')}><List data-icon="inline-start" />View all</Button>}>
       {processingPreviewJobs.length === 0 ? <Empty className="items-start rounded-none border-0 p-0"><EmptyDescription className="text-xs">No media is waiting for processing.</EmptyDescription></Empty>
         : <ul className="min-w-0 divide-y divide-medium">{processingPreviewJobs.map((job, index) => {
           const progress = getProcessingProgress(job.transcode_error);
@@ -342,7 +347,7 @@ export default function BackendStats({
           </li>;
         })}</ul>}
     </WorkerSection>}
-    {hasRegistrationQueue && <WorkerSection title="Registration activity" action={<Button variant="ghost" onClick={() => setQueueModal('registration')}><List data-icon="inline-start" />View all</Button>}>
+    {hasRegistrationQueue && <WorkerSection title="Registration activity" icon={FileCheck2} action={<Button variant="ghost" onClick={() => setQueueModal('registration')}><List data-icon="inline-start" />View all</Button>}>
       {registrationPreviewJobs.length === 0 ? <Empty className="items-start rounded-none border-0 p-0"><EmptyDescription className="text-xs">No files are waiting for registration.</EmptyDescription></Empty>
         : <ul className="min-w-0 divide-y divide-medium">{registrationPreviewJobs.map((job, index) => {
           const name = job.title || job.original_file_name || job.file_name || 'Unnamed upload';
@@ -360,7 +365,8 @@ export default function BackendStats({
           </li>;
         })}</ul>}
     </WorkerSection>}
-    <WorkerSection title="Processor workers" description={processorSummary}>
+    </div>}
+    <WorkerSection title="Processor workers" icon={Server} description={processorSummary}>
       {processors.length > 0 && <ul className="min-w-0 divide-y divide-medium">{processors.map((processor, index) => <li key={processor.processor_id || index} className="flex min-w-0 flex-col gap-1.5 py-2.5 first:pt-0 last:pb-0">
         <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h3 className="min-w-0 break-all text-sm">{processor.processor_id || 'Unnamed processor'}</h3><Badge>{processor.state || 'idle'}</Badge></div>
         <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-medium"><span>{processor.platform || 'Unknown platform'}</span>{processor.started_at && <span>Started: {formatDate(processor.started_at)}</span>}<span>Last heartbeat: {formatDate(processor.last_seen_at)}</span></p>

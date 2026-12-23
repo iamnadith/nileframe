@@ -12,7 +12,6 @@ import { Empty, EmptyDescription } from '@/components/ui/empty';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import BackendStats from '../stats/BackendStats';
 import WorkerSection from './WorkerSection';
-import { Separator } from '@/components/ui/separator';
 import ProcessorSetup from './ProcessorSetup';
 import type { ConfigurationView } from '@/configuration/ConfigurationEditor';
 import type { BackendStatus } from '../stats/status-state';
@@ -89,7 +88,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
   return <div className="flex min-w-0 flex-col gap-3">
     <header className="flex items-center justify-between gap-4">
-      <h1 className="text-sm font-medium uppercase tracking-wide">Workers</h1>
+      <h1 className="text-xl font-medium">Workers</h1>
       <div className="flex shrink-0 items-center gap-2">
         {processingEnabled && <Button size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" />Add worker</Button>}
         <Button variant="outline" size="icon-sm" aria-label="Refresh" disabled={busy} onClick={() => void load()}><RefreshCw /></Button>
@@ -107,14 +106,14 @@ export default function WorkersConsole({ initialStatus, configuration, configura
       {notice && <p role="status" className="pt-4 text-sm text-muted-foreground">{notice}</p>}
       <TabsContent value="queue">{tab === 'queue' && <BackendStats initialStatus={initialStatus} />}</TabsContent>
       {configuration && <TabsContent value="configuration">{configuration}</TabsContent>}
-      <TabsContent value="accounts" className="min-w-0">
+      <TabsContent value="accounts" className="flex min-w-0 flex-col gap-3">
         {servers.length > 0 && <><WorkerSection title="Local / server">
           <ul className="flex min-w-0 flex-col divide-y divide-border">{servers.map(worker => <li key={worker.id} className="flex flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{worker.name}</h3><Badge>{worker.online ? 'Online' : 'Offline'}</Badge></div>
             <div className="flex flex-wrap items-center justify-between gap-3"><details className="min-w-0 text-xs text-muted-foreground"><summary className="cursor-pointer">Details</summary><div className="flex flex-col gap-1 pt-2"><p className="break-all">{worker.id}</p><p>Last seen {date(worker.touched_at)}</p></div></details>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirm({ title: `Revoke ${worker.name}?`, description: 'Stop this worker from accessing the panel. Unfinished jobs will return to the queue.', payload: { action: 'revoke-server', id: worker.id } })}>Revoke</Button></div>
           </li>)}</ul>
-        </WorkerSection><Separator /></>}
+        </WorkerSection></>}
         <WorkerSection title="GitHub" description={`${active.length} active runs`}>
           <div className="flex flex-wrap gap-2">
             {processingEnabled && inventory?.oauthConfigured && <Button size="sm" variant="outline" onClick={() => window.location.assign('/api/workers/github/connect')}><GitFork data-icon="inline-start" />Connect account</Button>}
@@ -123,7 +122,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
         </WorkerSection>
         {!inventory && !error && !readError && <p role="status" className="py-5 text-sm text-muted-foreground">Loading workers...</p>}
         {inventory?.accounts.length === 0 && servers.length === 0 && <Empty><EmptyDescription>No workers connected yet.</EmptyDescription></Empty>}
-        {inventory?.accounts.map(account => <div key={account.id}><Separator />
+        {inventory?.accounts.map(account => <div key={account.id}>
           <WorkerSection title={account.login}>
             <div className="flex min-w-0 flex-col gap-3">
               <AccountControls key={`${account.id}:${account.worker_limit}`} account={account} busy={busy} act={act} />
@@ -146,7 +145,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
             </div>
           </WorkerSection>
         </div>)}
-        {!!inventory?.runs.length && <><Separator /><WorkerSection title="Recent runs">
+        {!!inventory?.runs.length && <><WorkerSection title="Recent runs">
           <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.runs.map(run => <li key={run.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
             <div className="flex flex-col gap-2"><h3 className="break-all text-sm font-medium">{run.repository_name}</h3>
               <Badge variant="secondary">{run.state === 'in_progress' ? run.busy ? 'Processing' : 'Idle' : run.state.replaceAll('_', ' ')}{run.conclusion ? ` - ${run.conclusion}` : ''}</Badge></div>

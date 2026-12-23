@@ -4,7 +4,6 @@ import { cn } from '@/lib/utils';
 
 export default function AdminStatus({ variant = 'outline', className, ...props }: ComponentProps<typeof Badge>) {
   return <Badge {...props} variant={variant} className={cn(
-    'h-auto rounded-none border-0 bg-transparent p-0 text-xs font-normal tracking-normal text-medium dark:bg-transparent',
-    variant === 'destructive' && 'text-destructive', className,
+    'h-5 rounded-md px-1.5 py-0 text-[0.6875rem] font-normal tracking-normal', className,
   )} />;
 }

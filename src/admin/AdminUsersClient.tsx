@@ -35,6 +35,7 @@ import { PATH_ADMIN_USERS } from '@/app/path';
 import { goBackOrReplace } from '@/utility/back-navigation';
 import { Plus, UsersRound } from 'lucide-react';
 import Button from './AdminButton';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import RegistrationApprovalDialog from './users/RegistrationApprovalDialog';
 
 const badgeClassName = (value: string) => clsx(
@@ -508,18 +509,24 @@ export default function AdminUsersClient({
       contentMain={
         <main className="admin-page min-w-0 pb-8 pt-3 text-main">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-baseline gap-3"><h1 className="text-sm font-medium uppercase tracking-wide">Users</h1><span className="text-xs text-medium">{totalUsers.toLocaleString()} accounts</span></div>
+            <h1 className="text-xl font-medium">Users</h1>
             <div className="flex flex-wrap items-center gap-2">
               {approvalRequired && <Button variant="outline" onClick={() => setApprovalOpen(true)}>
                 <UsersRound data-icon="inline-start" />Pending approvals</Button>}
               <Button onClick={() => openEditor()}><Plus data-icon="inline-start" />Add user</Button>
             </div>
           </div>
+          <Card size="sm">
+          <CardHeader>
+            <CardTitle as="h2" className="flex items-center gap-2"><UsersRound className="size-4 text-muted-foreground" aria-hidden="true" />Panel accounts</CardTitle>
+            <CardDescription className="text-xs">{totalUsers.toLocaleString()} {totalUsers === 1 ? 'account' : 'accounts'}</CardDescription>
+          </CardHeader>
+          <CardContent>
           {users.length === 0
             ? <div className="text-sm text-dim">No users.</div>
             : <ul className="min-w-0 divide-y divide-medium" aria-label="Panel users">
               {users.map(user =>
-                <li key={user.id} className="flex min-w-0 items-center gap-2.5 py-2.5">
+                <li key={user.id} className="flex min-w-0 items-center gap-2.5 py-2.5 first:pt-0 last:pb-0">
                   <UserAvatar
                     name={user.name}
                     email={user.email}
@@ -565,14 +572,19 @@ export default function AdminUsersClient({
                 </li>,
               )}
             </ul>}
+          </CardContent>
+          {totalUsers > pageSize && <CardFooter className="bg-transparent py-2">
           <AdminPagination
             page={pageNumber}
             pageSize={pageSize}
             total={totalUsers}
+            className="w-full"
             hrefForPage={targetPage => targetPage <= 1
               ? PATH_ADMIN_USERS
               : `${PATH_ADMIN_USERS}?page=${targetPage}`}
           />
+          </CardFooter>}
+          </Card>
           {(editorUser || creatingUser) &&
             <UserEditor
               key={editorUser?.id ?? 'new-user'}
