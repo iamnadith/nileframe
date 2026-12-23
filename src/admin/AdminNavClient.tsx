@@ -19,7 +19,6 @@ import {
   isPathTopLevelAdmin,
 } from '@/app/path';
 import { useAppState } from '@/app/AppState';
-import { clsx } from 'clsx/lite';
 import { differenceInMinutes } from 'date-fns';
 import { usePathname } from 'next/navigation';
 import {
@@ -31,6 +30,8 @@ import {
 import { FaRegClock } from 'react-icons/fa';
 import LinkWithLoaderBackground from '@/components/LinkWithLoaderBackground';
 import MaskedScroll from '@/components/MaskedScroll';
+import { AdminNavigationDock, useAdminHeaderSlot } from '@/app/AdminHeaderProvider';
+import IconNavigationPlus from '@/components/icons/IconNavigationPlus';
 import { useAppText } from '@/i18n/state/client';
 
 // Updates from past 5 minutes considered recent
@@ -178,6 +179,7 @@ export default function AdminNavClient({
   ]);
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const headerSlot = useAdminHeaderSlot();
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -197,13 +199,13 @@ export default function AdminNavClient({
       ? undefined : new ResizeObserver(revealSelection);
     observer?.observe(viewport);
     return () => observer?.disconnect();
-  }, [pathname]);
+  }, [pathname, headerSlot]);
 
   return (
     <AppGrid data-admin-media-navigation
       contentMain={
         <div className="space-y-4">
-          <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-2 pb-2 lg:-mx-6 lg:w-[calc(100%+3rem)]">
+          <AdminNavigationDock><div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-2 pb-2 lg:-mx-6 lg:w-[calc(100%+3rem)]">
           <nav aria-label="Media administration" className="admin-navigation flex min-w-0 items-center rounded-xl">
             <MaskedScroll
               ref={viewportRef}
@@ -237,26 +239,11 @@ export default function AdminNavClient({
               title="Upload media"
               className="relative inline-flex size-8! min-h-0 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-main shadow-none transition-colors hover:bg-dim focus-visible:bg-dim"
             >
-              <span
-                aria-hidden="true"
-                className={clsx(
-                  'absolute left-1/2 top-1/2 block h-[2px] w-2.5',
-                  '-translate-x-1/2 -translate-y-1/2 rounded-full',
-                  'bg-current',
-                )}
-              />
-              <span
-                aria-hidden="true"
-                className={clsx(
-                  'absolute left-1/2 top-1/2 block h-2.5 w-[2px]',
-                  '-translate-x-1/2 -translate-y-1/2 rounded-full',
-                  'bg-current',
-                )}
-              />
+              <IconNavigationPlus />
             </button>
 
           </nav>
-          </div>
+          </div></AdminNavigationDock>
           {shouldShowBanner &&
             <Note icon={<FaRegClock className="shrink-0" />}>
               Media updates detected - they may take several minutes to show up

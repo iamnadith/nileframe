@@ -19,6 +19,7 @@ import MediaEscapeHandler from '@/media/MediaEscapeHandler';
 import { Metadata } from 'next/types';
 import { ThemeProvider } from 'next-themes';
 import Nav from '@/app/Nav';
+import AdminHeaderProvider from '@/app/AdminHeaderProvider';
 import Footer from '@/app/Footer';
 import SwrConfigClient from '@/swr/SwrConfigClient';
 import { revalidatePath } from 'next/cache';
@@ -156,7 +157,7 @@ export default async function RootLayout({
                         }}
                       />
                       <IdleSessionLogout />
-                      <div data-site-layout className={clsx(
+                      <AdminHeaderProvider><div data-site-layout className={clsx(
                         'mx-3 mb-3',
                         'lg:mx-6 lg:mb-6',
                       )}>
@@ -175,7 +176,7 @@ export default async function RootLayout({
                           </div>
                         </main>
                         <Footer />
-                      </div>
+                      </div></AdminHeaderProvider>
                     </SharedHoverProvider>
                   </SwrConfigClient>
                   {process.env.VERCEL === '1' && <>

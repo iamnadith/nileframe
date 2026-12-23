@@ -1,5 +1,4 @@
 import { ReactNode } from 'react';
-import { clsx } from 'clsx/lite';
 import StatusIcon from './StatusIcon';
 import ExperimentalBadge from './ExperimentalBadge';
 import ScoreCardRow from './ScoreCardRow';
@@ -25,6 +24,7 @@ export default function ChecklistRow({
 }) {
   return (
     <ScoreCardRow
+      alignIconToTitle
       icon={<StatusIcon
         type={status
           ? 'checked'
@@ -35,13 +35,10 @@ export default function ChecklistRow({
       />}
       content={<>
         <div data-setting-title-row className="flex min-w-0 items-start justify-between gap-2 pb-0.5">
-          <div className={clsx(
-            'flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-2',
-            'font-bold text-main',
-          )}>
+          <div className="min-w-0 flex-1 py-1 font-bold leading-5 text-main">
             {title}
             {experimental &&
-              <ExperimentalBadge className="translate-y-[0.5px]" />}
+              <ExperimentalBadge className="ml-2 translate-y-[0.5px]" />}
           </div>
           {action && <div className="flex min-h-7 shrink-0 items-center justify-end gap-2">{action}</div>}
         </div>

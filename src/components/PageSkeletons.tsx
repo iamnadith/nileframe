@@ -3,6 +3,7 @@ import { clsx } from 'clsx/lite';
 import { Skeleton, SkeletonLine } from './Skeleton';
 
 import { GRID_GAP_CLASSNAME } from '.';
+import { AdminNavigationDock } from '@/app/AdminHeaderProvider';
 
 const GRID_CARD_COUNT = 24;
 
@@ -101,12 +102,12 @@ export function MediaDetailSkeleton() {
 
 export function AdminNavSkeleton() {
   return <AppGrid contentMain={
-    <div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-2 pb-2 lg:-mx-6 lg:w-[calc(100%+3rem)]" aria-busy="true">
+    <AdminNavigationDock><div className="admin-header-continuation navigation-glass -mx-3 w-[calc(100%+1.5rem)] px-2 pb-2 lg:-mx-6 lg:w-[calc(100%+3rem)]" aria-busy="true">
       <div className="flex h-8 min-w-0 items-center gap-1 overflow-hidden rounded-xl">
         {['w-24', 'w-28', 'w-20', 'w-24', 'w-16'].map((width, index) =>
           <Skeleton key={index} className={clsx('h-8 shrink-0 rounded-lg', width)} />)}
       </div>
-    </div>
+    </div></AdminNavigationDock>
   } />;
 }
 

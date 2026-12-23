@@ -21,6 +21,7 @@ export default function ScoreCardRow({
   expandPath,
   className,
   compact = false,
+  alignIconToTitle = false,
 }: {
   icon: ReactNode
   content: ReactNode | ((isExpanded?: boolean) => ReactNode)
@@ -28,17 +29,19 @@ export default function ScoreCardRow({
   expandPath?: string
   className?: string
   compact?: boolean
+  alignIconToTitle?: boolean
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
-    <div className={clsx(
+    <div data-score-card-row className={clsx(
       'flex',
       compact ? 'gap-2 py-1.5' : 'py-2 pr-2',
       className,
     )}>
       <div className={clsx(
-        compact ? 'flex w-4 justify-center pt-0.5' : 'flex justify-center pt-[8px] w-11 sm:w-14',
+        compact ? 'flex w-4 justify-center pt-0.5' : 'flex justify-center w-11 sm:w-14',
+        !compact && (alignIconToTitle ? 'pt-3' : 'pt-[8px]'),
         'shrink-0 text-icon',
       )}>
         {icon}

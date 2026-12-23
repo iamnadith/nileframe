@@ -49,8 +49,8 @@ function MobileGridCategories({ categoryData }: { categoryData: GridCategoryData
     className="md:hidden"
     type="bottom"
     items={[
-      <div key="mobile-sidebar" className="flex gap-x-2 mb-4">
-        <TopMediaEntities className="grow" {...categories} />
+      <div key="mobile-sidebar" className="mb-2 flex gap-x-2">
+        <TopMediaEntities compact className="grow" {...categories} />
       </div>,
     ]}
   />;
@@ -122,7 +122,7 @@ export default function MediaGridPageClient({
   return (
     <div data-media-feed-sort={sortBy}>
       {SHOW_CATEGORIES_ON_MOBILE &&
-        <Suspense fallback={<div className="h-14 md:hidden" aria-hidden="true" />}>
+        <Suspense fallback={<div className="h-10 md:hidden" aria-hidden="true" />}>
           <MobileGridCategories categoryData={categoryData} />
         </Suspense>}
       <MediaGridContainer

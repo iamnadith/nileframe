@@ -53,7 +53,8 @@ import ConfigurationEditor, { type ConfigurationView } from '@/configuration/Con
 import ConfigurationSettingsDialog from './ConfigurationSettingsDialog';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { ExternalLink, LoaderCircle, Pencil, Settings2 } from 'lucide-react';
+import { AlertTriangle, ExternalLink, LoaderCircle, Pencil, Settings2 } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import catalog from '../../../configuration/catalog.cjs';
 import { saveConfigurationAction } from '@/configuration/actions';
 
@@ -62,6 +63,7 @@ type SettingsDialog = {
   kind: 'fields' | 'access' | 'processing' | 'groups' | 'static';
   keys?: string[];
 };
+const SETTINGS_ACTION_CLASS_NAME = 'w-7 px-0 has-data-[icon=inline-start]:pl-0 sm:w-auto sm:px-2.5 sm:has-data-[icon=inline-start]:pl-2.5';
 
 const inlineToggleLabels: Record<string, string> = {
   PANEL_HEADER_GLASS_ENABLED: 'Glassy effects',
@@ -217,12 +219,10 @@ export default function AdminAppConfigurationClient({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogSession, setDialogSession] = useState(0);
   const [dialogBusy, setDialogBusy] = useState(false);
-  const [isFinishing, finishSetup] = useTransition();
-  const [completionError, setCompletionError] = useState('');
   const [savingToggle, setSavingToggle] = useState<string>();
   const [toggleError, setToggleError] = useState<{ key: string; message: string }>();
   const toggleInFlight = useRef(false);
-  const controlsBusy = dialogBusy || isFinishing || Boolean(savingToggle);
+  const controlsBusy = dialogBusy || Boolean(savingToggle);
   const openDialog = (selected: SettingsDialog) => {
     if (controlsBusy || toggleInFlight.current) return;
     setDialog(selected); setDialogSession(value => value + 1); setDialogOpen(true);
@@ -311,7 +311,7 @@ export default function AdminAppConfigurationClient({
           onCheckedChange={checked => { void saveToggle(toggle.key, checked); }} />
         {savingToggle === toggle.key && <LoaderCircle className="size-3.5 animate-spin text-dim"
           role="status" aria-label="Saving setting" />}
-      </> : <Button type="button" size="sm" variant="outline" className="w-7 px-0 sm:w-auto sm:px-2.5"
+      </> : <Button type="button" size="sm" variant="outline" className={SETTINGS_ACTION_CLASS_NAME}
         aria-label={`Edit ${label}`} title={`Edit ${label}`} disabled={!configuration || controlsBusy}
         onClick={() => openDialog({ kind: 'fields', title: `Edit ${label}`,
           keys: fields.map(field => field.key) })}>
@@ -334,7 +334,7 @@ export default function AdminAppConfigurationClient({
     </>;
   };
   const renderManage = (title: string, kind: SettingsDialog['kind'], keys?: string[]) =>
-    <Button type="button" size="sm" variant="outline" className="w-7 px-0 sm:w-auto sm:px-2.5"
+    <Button type="button" size="sm" variant="outline" className={SETTINGS_ACTION_CLASS_NAME}
       aria-label={`Manage ${title}`} title={`Manage ${title}`} disabled={controlsBusy || (kind === 'fields' && !configuration)}
       onClick={() => openDialog({ title, kind, keys })}>
       <Settings2 data-icon="inline-start" /><span className="hidden sm:inline">Manage</span>
@@ -608,11 +608,11 @@ export default function AdminAppConfigurationClient({
           </ChecklistRow>
         </>;
       case 'Nileframe Access':
-        return <ScoreCardRow icon={<IoLink size={17} />} content={<>
-          <div data-setting-title-row className="flex min-h-7 items-center justify-between gap-2 pb-0.5">
-            <div className="font-bold text-main">Dashboard connection</div>
+        return <ScoreCardRow alignIconToTitle icon={<IoLink size={17} />} content={<>
+          <div data-setting-title-row className="flex min-h-7 items-start justify-between gap-2 pb-0.5">
+            <div className="min-w-0 py-1 font-bold leading-5 text-main">Dashboard connection</div>
             <Button variant="outline" size="sm" nativeButton={false}
-              className="w-7 px-0 sm:w-auto sm:px-2.5" aria-label="Manage Nileframe Access" title="Manage Nileframe Access"
+              className={SETTINGS_ACTION_CLASS_NAME} aria-label="Manage Nileframe Access" title="Manage Nileframe Access"
               render={<Link href={`${PATH_ADMIN_SETTINGS}/access`} />}>
               <Settings2 data-icon="inline-start" /><span className="hidden sm:inline">Manage</span>
             </Button>
@@ -624,7 +624,7 @@ export default function AdminAppConfigurationClient({
       case 'Processing':
         return <ChecklistRow title="Backend processing" status={Boolean(processingSettings)} action={
           <Button variant="outline" size="sm" nativeButton={false}
-            className="w-7 px-0 sm:w-auto sm:px-2.5" aria-label="Open Workers" title="Open Workers"
+            className={SETTINGS_ACTION_CLASS_NAME} aria-label="Open Workers" title="Open Workers"
             render={<Link href="/admin/workers" />}>
             <ExternalLink data-icon="inline-start" /><span className="hidden sm:inline">Open Workers</span>
           </Button>
@@ -996,6 +996,13 @@ export default function AdminAppConfigurationClient({
 
   return (
     <ScoreCardContainer>
+      {Boolean(configuration?.pendingBuild.length) && <Alert variant="destructive"
+        className="border-destructive/25 bg-destructive/10">
+        <AlertTriangle />
+        <AlertTitle>Rebuild required</AlertTitle>
+        <AlertDescription>Rebuild and redeploy to apply {configuration?.pendingBuild.length === 1
+          ? 'the saved build setting' : 'the saved build settings'}.</AlertDescription>
+      </Alert>}
       {connectionChecksFailed && <ErrorNote>
         Unable to check connections. Connection statuses are unknown.{' '}
         <button
@@ -1020,28 +1027,6 @@ export default function AdminAppConfigurationClient({
             {renderGroupContent(section.title)}
           </ChecklistGroup>
         ))}
-      <div className="pl-11 pr-2 sm:pr-11 mt-4 md:mt-7">
-        <div>
-          Settings are saved in the database. Runtime changes apply when saved;
-          build settings apply after rebuilding and redeploying.
-        </div>
-        {Boolean(configuration?.pendingBuild.length) && <p role="status" className="mt-2">
-          {configuration?.pendingBuild.length} saved {configuration?.pendingBuild.length === 1
-            ? 'setting needs' : 'settings need'} a rebuild and redeployment.
-        </p>}
-        {configuration && !configuration.completed && <div className="mt-3 flex flex-col gap-2">
-          {completionError && <p role="alert">{completionError}</p>}
-          <Button type="button" size="sm" variant="outline" disabled={controlsBusy}
-            onClick={() => finishSetup(async () => {
-              setCompletionError('');
-              try {
-                const result = await saveConfigurationAction(configuration.revision, {}, [], true);
-                if (result.error) setCompletionError(result.error);
-                else if (result.configuration) setUpdatedConfiguration(result.configuration);
-              } catch { setCompletionError('Could not finish setup. Try again.'); }
-            })}>{isFinishing ? 'Saving…' : 'Finish setup'}</Button>
-        </div>}
-      </div>
       <ConfigurationSettingsDialog open={dialogOpen} title={dialog?.title ?? 'Settings'}
         description="Manage saved panel settings." busy={dialogBusy}
         onOpenChange={setDialogOpen}>

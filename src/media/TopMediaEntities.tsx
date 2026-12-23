@@ -30,9 +30,11 @@ const ENTITY_LINK_PROPS: Partial<ComponentProps<typeof EntityLink>> = {
 
 export default function TopMediaEntities({
   className,
+  compact = false,
   ...categories
 }: MediaSetCategories & {
   className?: string
+  compact?: boolean
 }) {
   const { setIsCommandKOpen } = useAppState();
   const { groups } = useGroups();
@@ -56,7 +58,7 @@ export default function TopMediaEntities({
       className={clsx(
         'flex whitespace-nowrap gap-x-3',
         // Prevent shadow clipping
-        'py-1',
+        compact ? 'py-0.5' : 'py-1',
         className,
       )}
       fadeSize={50}

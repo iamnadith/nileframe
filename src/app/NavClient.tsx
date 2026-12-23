@@ -24,6 +24,7 @@ import {
 } from './config';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import useStickyNav from './useStickyNav';
+import { useAdminHeaderSlotRef } from './AdminHeaderProvider';
 import { useAppState } from '@/app/AppState';
 import UserAvatar from '@/components/UserAvatar';
 import IconSignOut from '@/components/icons/IconSignOut';
@@ -65,6 +66,8 @@ export default function NavClient({
   const isSigningOut = activeAvatarAction === 'sign-out';
 
   const pathname = usePathname();
+  const adminPage = isPathAdmin(pathname);
+  const registerAdminSlot = useAdminHeaderSlotRef();
   const router = useRouter();
   const showNav = !isPathSignIn(pathname) && pathname !== '/verify-login' &&
     pathname !== '/sign-up' && pathname !== PATH_SETUP;
@@ -93,7 +96,7 @@ export default function NavClient({
     classNameStickyContainer,
     classNameStickyNav,
     isNavVisible,
-  } = useStickyNav(ref, glassy || !isPathAdmin(pathname), glassy);
+  } = useStickyNav(ref, true, glassy || adminPage);
 
   const hasHydratedUser = Boolean(
     userEmail || userEmailEager || userName || userProfileImageUrl,
@@ -378,10 +381,13 @@ export default function NavClient({
 
   return (
     <AppGrid
+      data-site-header-shell
       className={classNameStickyContainer}
       classNameMain='pointer-events-auto'
       contentMain={
-        <div>{showNav && <div className={clsx(
+        <div data-admin-header-surface={adminPage || undefined} className={clsx(
+          adminPage && 'admin-header-surface -mx-3 w-[calc(100%+1.5rem)] lg:-mx-6 lg:w-[calc(100%+3rem)]',
+        )}>{showNav && <div className={clsx(
           animate && !isPathAdmin(pathname) && !hasLoadedWithAnimations && 'site-header-enter',
         )}>
           <nav
@@ -391,8 +397,8 @@ export default function NavClient({
             className={clsx(
               'site-header-row flex items-center bg-main',
               'min-h-[4rem]',
-              isPathAdmin(pathname)
-                ? '-mx-3 w-[calc(100%+1.5rem)] px-4 lg:-mx-6 lg:w-[calc(100%+3rem)] lg:px-7'
+              adminPage
+                ? 'w-full px-4 lg:px-7'
                 : 'w-full px-1 md:-mx-1 md:w-[calc(100%+8px)] md:px-2',
               classNameStickyNav,
             )}>
@@ -411,7 +417,7 @@ export default function NavClient({
               {avatarDropdown}
             </div>
           </nav>
-        </div>}</div>
+        </div>}{showNav && adminPage && <div data-admin-header-slot ref={registerAdminSlot} />}</div>
       }
     />
   );
