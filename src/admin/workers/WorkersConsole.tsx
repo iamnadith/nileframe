@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink, GitFork, Plus, RefreshCw } from 'lucide-react';
+import { Activity, ExternalLink, GitFork, Plus, RefreshCw, Server } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -29,11 +29,11 @@ const date = (value: string | null) => value ? new Date(value).toLocaleString() 
 function AccountControls({ account, busy, act }: { account: Account; busy: boolean;
   act: (value: Record<string, unknown>) => Promise<void> }) {
   const [limit, setLimit] = useState(account.worker_limit);
-  return <FieldGroup className="min-w-0 w-full flex-row flex-wrap items-center gap-3 sm:w-auto sm:min-w-80">
+  return <FieldGroup className="min-w-0 w-full max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 sm:w-[22rem]">
     <Field orientation="horizontal" className="w-auto"><Switch aria-label={`Enable ${account.login} workers`}
       checked={account.enabled} disabled={busy} onCheckedChange={enabled => void act({ action: 'configure', account: account.id,
-        enabled, limit: account.worker_limit })} /><FieldLabel>{account.enabled ? 'Enabled' : 'Paused'}</FieldLabel></Field>
-    <Field orientation="horizontal" className="w-auto"><FieldLabel htmlFor={`limit-${account.id}`}>Run limit</FieldLabel><Input id={`limit-${account.id}`} aria-label={`${account.login} maximum workers`} className="w-16"
+        enabled, limit: account.worker_limit })} /><FieldLabel className="text-xs normal-case tracking-normal">{account.enabled ? 'Enabled' : 'Paused'}</FieldLabel></Field>
+    <Field orientation="horizontal" className="w-auto"><FieldLabel htmlFor={`limit-${account.id}`} className="text-xs normal-case tracking-normal">Run limit</FieldLabel><Input id={`limit-${account.id}`} aria-label={`${account.login} maximum workers`} className="h-7 min-h-0 w-14"
       type="number" min={1} max={5} value={limit} disabled={busy} onChange={event => setLimit(Number(event.target.value))} /></Field>
     <Button variant="outline" size="sm" disabled={busy || limit === account.worker_limit || !Number.isInteger(limit) || limit < 1 || limit > 5}
       onClick={() => void act({ action: 'configure', account: account.id, enabled: account.enabled, limit })}>Save limit</Button>
@@ -85,8 +85,8 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   };
   const active = inventory?.runs.filter(run => activeStates.has(run.state)) ?? [];
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
-  return <div className="flex w-full min-w-0 flex-col gap-5">
-    <header className="flex items-center justify-between gap-4">
+  return <div className="flex w-full min-w-0 flex-col gap-2">
+    <header className="flex items-center justify-between gap-3 pb-1">
       <h1 className="text-xl font-semibold tracking-tight">Workers</h1>
       <div className="flex shrink-0 items-center gap-2">
         {processingEnabled && <Button size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" />Add worker</Button>}
@@ -94,10 +94,10 @@ export default function WorkersConsole({ initialStatus, configuration, configura
       </div>
     </header>
     <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-4">
-      <TabsList variant="line" aria-label="Worker views" className="h-auto! w-full justify-start gap-1" activateOnFocus>
-        <TabsTrigger value="queue" className="px-1 text-xs sm:px-1.5 sm:text-sm">Activity</TabsTrigger>
-        <TabsTrigger value="accounts" className="px-1 text-xs sm:px-1.5 sm:text-sm">Workers</TabsTrigger>
-        {configuration && <TabsTrigger value="configuration" className="px-1 text-xs sm:px-1.5 sm:text-sm">Configuration</TabsTrigger>}
+      <TabsList variant="default" aria-label="Worker views" className="navigation-glass h-auto! w-full justify-start gap-1 rounded-lg p-1 sm:w-fit" activateOnFocus>
+        <TabsTrigger value="queue" className="navigation-item h-8 px-2 text-xs font-normal shadow-none sm:flex-none sm:px-4 sm:text-sm">Activity</TabsTrigger>
+        <TabsTrigger value="accounts" className="navigation-item h-8 px-2 text-xs font-normal shadow-none sm:flex-none sm:px-4 sm:text-sm">Workers</TabsTrigger>
+        {configuration && <TabsTrigger value="configuration" className="navigation-item h-8 px-2 text-xs font-normal shadow-none sm:flex-none sm:px-4 sm:text-sm">Configuration</TabsTrigger>}
       </TabsList>
       {error && <Alert variant="destructive" className="mt-5"><AlertDescription>{error}</AlertDescription></Alert>}
       {readError && <Alert variant="destructive" className="mt-5"><AlertDescription>{readError}</AlertDescription></Alert>}
@@ -106,14 +106,14 @@ export default function WorkersConsole({ initialStatus, configuration, configura
       <TabsContent value="queue">{tab === 'queue' && <BackendStats initialStatus={initialStatus} />}</TabsContent>
       {configuration && <TabsContent value="configuration">{configuration}</TabsContent>}
       <TabsContent value="accounts" className="flex min-w-0 flex-col gap-3">
-        {servers.length > 0 && <><WorkerSection title="Local / server">
+        {servers.length > 0 && <><WorkerSection title="Local / server" icon={Server}>
           <ul className="flex min-w-0 flex-col divide-y divide-border">{servers.map(worker => <li key={worker.id} className="flex flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{worker.name}</h3><Badge>{worker.online ? 'Online' : 'Offline'}</Badge></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{worker.name}</h3><Badge variant={worker.online ? 'secondary' : 'outline'}>{worker.online ? 'Online' : 'Offline'}</Badge></div>
             <div className="flex flex-wrap items-center justify-between gap-3"><details className="min-w-0 text-xs text-muted-foreground"><summary className="cursor-pointer">Details</summary><div className="flex flex-col gap-1 pt-2"><p className="break-all">{worker.id}</p><p>Last seen {date(worker.touched_at)}</p></div></details>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirm({ title: `Revoke ${worker.name}?`, description: 'Stop this worker from accessing the panel. Unfinished jobs will return to the queue.', payload: { action: 'revoke-server', id: worker.id } })}>Revoke</Button></div>
           </li>)}</ul>
         </WorkerSection></>}
-        <WorkerSection title="GitHub" description={`${active.length} active runs`}>
+        <WorkerSection title="GitHub" icon={GitFork} description={`${active.length} active runs`}>
           <div className="flex flex-wrap gap-2">
             {processingEnabled && inventory?.oauthConfigured && <Button size="sm" variant="outline" onClick={() => window.location.assign('/api/workers/github/connect')}><GitFork data-icon="inline-start" />Connect account</Button>}
             <Button size="sm" variant="ghost" disabled={busy || !inventory?.accounts.length} onClick={() => void act({ action: 'reconcile' })}>Reconcile runs</Button>
@@ -122,12 +122,11 @@ export default function WorkersConsole({ initialStatus, configuration, configura
         {!inventory && !error && !readError && <p role="status" className="py-5 text-sm text-muted-foreground">Loading workers...</p>}
         {inventory?.accounts.length === 0 && servers.length === 0 && <Empty><EmptyDescription>No workers connected yet.</EmptyDescription></Empty>}
         {inventory?.accounts.map(account => <div key={account.id}>
-          <WorkerSection title={account.login}>
+          <WorkerSection title={account.login} icon={GitFork} action={<AccountControls key={`${account.id}:${account.worker_limit}`} account={account} busy={busy} act={act} />}>
             <div className="flex min-w-0 flex-col gap-3">
-              <AccountControls key={`${account.id}:${account.worker_limit}`} account={account} busy={busy} act={act} />
               {account.error && <Alert variant="destructive"><AlertDescription>{account.error}</AlertDescription></Alert>}
-              <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.repositories.filter(repo => repo.account_id === account.id).map(repo => <li key={repo.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
-                <div className="flex min-w-0 items-start justify-between gap-4"><p className="min-w-0 flex-1 break-all text-sm font-medium">{repo.full_name}</p>
+              <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.repositories.filter(repo => repo.account_id === account.id).map(repo => <li key={repo.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 flex-1 basis-full items-center justify-between gap-4 sm:basis-0"><p className="min-w-0 flex-1 break-all text-sm font-medium">{repo.full_name}</p>
                   <Switch checked={repo.enabled} disabled={busy} aria-label={`Use ${repo.full_name}`} onCheckedChange={enabled => void act({ action: 'repository', account: account.id, repository: repo.id, enabled })} /></div>
                 <Button className="self-start" variant="outline" size="sm" disabled={busy} onClick={() => void act({ action: 'sync', account: account.id, repository: repo.id })}>Sync processor</Button>
               </li>)}</ul>
@@ -144,7 +143,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
             </div>
           </WorkerSection>
         </div>)}
-        {!!inventory?.runs.length && <><WorkerSection title="Recent runs">
+        {!!inventory?.runs.length && <><WorkerSection title="Recent runs" icon={Activity}>
           <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.runs.map(run => <li key={run.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
             <div className="flex flex-col gap-2"><h3 className="break-all text-sm font-medium">{run.repository_name}</h3>
               <Badge variant="secondary">{run.state === 'in_progress' ? run.busy ? 'Processing' : 'Idle' : run.state.replaceAll('_', ' ')}{run.conclusion ? ` - ${run.conclusion}` : ''}</Badge></div>

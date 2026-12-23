@@ -7,7 +7,6 @@ import {
   PATH_ADMIN_USERS,
   checkPathPrefix,
 } from '@/app/path';
-import clsx from 'clsx/lite';
 import { usePathname } from 'next/navigation';
 import { useAppState } from '@/app/AppState';
 import InsightsIndicatorDot from './insights/InsightsIndicatorDot';
@@ -42,22 +41,14 @@ export default function AdminInfoNav() {
 
 
   return (
-    <nav aria-label="Administration" className="flex min-w-0">
-        <div className={clsx(
-                'flex w-full min-w-0 items-center gap-1 sm:w-auto',
-        )}>
+    <nav aria-label="Administration" className="navigation-glass flex min-w-0 rounded-lg p-1">
+        <div className="flex w-full min-w-0 items-center gap-1">
           {pages
             .map(({ title, path, icon: Icon }) =>
               <LinkWithLoaderBackground
                 key={path}
                 href={path}
-                className={clsx(
-                  'relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 sm:flex-none whitespace-nowrap rounded-lg px-2 py-2 text-xs transition-colors sm:px-2.5 sm:text-sm',
-                  checkPathPrefix(pathname, path)
-                    ? 'bg-dim text-main font-medium'
-                    : 'text-dim hover:bg-extra-dim',
-                  'hover:text-main active:text-dim',
-                )}
+                className="navigation-item relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 py-1 text-xs transition-colors sm:flex-none sm:px-3 sm:text-sm"
                 aria-current={checkPathPrefix(pathname, path) ? 'page' : undefined}
               >
                 <Icon size={15} aria-hidden="true" className="max-sm:hidden" />

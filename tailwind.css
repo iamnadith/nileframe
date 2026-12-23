@@ -738,8 +738,45 @@ html[data-header-glassy="true"] .site-header-controls [data-active="true"] :is(b
   color: var(--foreground);
 }
 
-html[data-header-glassy="true"] [data-site-header] {
+/* The page header and the independent tab bars share a glass surface. */
+.navigation-glass { background-color: var(--background); }
+
+.navigation-glass .navigation-item {
+  color: color-mix(in oklab, var(--foreground) 70%, transparent);
   background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.navigation-glass .navigation-item:hover {
+  color: var(--foreground);
+  background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.navigation-glass .navigation-item:is([aria-current="page"], [data-active]) {
+  color: var(--foreground);
+  background-color: color-mix(in oklab, var(--foreground) 11%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.navigation-glass .navigation-item:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
+  background-color: color-mix(in oklab, var(--background) 90%, transparent);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
+    background-color: color-mix(in oklab, var(--background) 76%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-header-glassy="true"] :is([data-site-header], .navigation-glass) {
+    background-color: var(--background);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 html[data-header-glassy="true"] :is(.site-header-glass, .site-header-menu) {

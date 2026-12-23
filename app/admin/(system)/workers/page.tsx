@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import AdminInfoPage from '@/admin/AdminInfoPage';
+import AppGrid from '@/components/AppGrid';
+import AdminInfoContentReady from '@/admin/AdminInfoContentReady';
 import WorkersConsole from '@/admin/workers/WorkersConsole';
 import ProcessingConfigurationForm from '@/admin/config/ProcessingConfigurationForm';
 import { getLatestBackendStatusSnapshot } from '@/admin/stats/backend-status-store';
@@ -20,7 +21,7 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
     canConfigure ? getProcessingConnectionSettingsResolution().catch(() => undefined) : undefined,
     canConfigure ? configurationView().catch(() => undefined) : undefined,
   ]);
-  return <AdminInfoPage>
+  return <AppGrid contentMain={<main className="w-full min-w-0 pb-10 pt-3 text-main">
     <WorkersConsole initialStatus={initialStatus} authorizationResult={(await searchParams).github}
     configurationRevision={configuration?.revision}
     processingEnabled={settings?.videoProcessingEnabled === true} githubConfiguration={configuration}
@@ -31,5 +32,6 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
       hasProcessorSecret: Boolean(connection.effective.processorSharedSecret), usingEnvironmentFallback: connection.usingEnvironmentFallback,
     }} /> : <Alert><AlertDescription>Worker configuration could not be loaded. Reload this page to try again.</AlertDescription></Alert>}
     </div> : undefined} />
-  </AdminInfoPage>;
+    <AdminInfoContentReady />
+  </main>} />;
 }

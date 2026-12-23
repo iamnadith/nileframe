@@ -24,7 +24,7 @@ function App(){
  window.__applyCfg=setCfg;window.__applySettings=setSettings;
  const current=location.pathname;
  const details=current==='/admin/insights'?<><div className="mb-5 flex items-center justify-between gap-3"><h1 className="text-xl font-medium">Insights</h1></div><Insights nextVersion="16.5.1" codeMeta={{owner:'fixture',repo:'media-panel',branch:'main',urlBranch:'#',urlOwner:'#',urlRepo:'#',urlCommit:'#',didError:false}} insights={location.search?{noConfiguredMetaTitle:true,noConfiguredMetaDescription:true}:{}} usedDeprecatedEnvVars={[]} mediaStats={{mediaCount:1280,hiddenMediaCount:24,mediaCountNeedSync:0,categoriesCount:8,camerasCount:4,albumsCount:12,lensesCount:9,studiosCount:7,performersCount:25,tagsCount:84,filmsCount:3,focalLengthsCount:8,yearsCount:5,mediaCounts:{photos:960,videos:320,total:1280},mediaCountsHidden:{photos:20,videos:4,total:24}}}/></>:<WorkersConsole githubConfiguration={cfg} processingEnabled={settings.videoProcessingEnabled} configurationRevision={cfg.revision} configuration={<ProcessingConfigurationForm settings={settings} githubConfiguration={cfg} connectionSettings={{hasOrchestratorSecret:true,hasProcessorSecret:true,usingEnvironmentFallback:false,orchestratorBaseUrl:'https://worker.example.test'}}/>}/>;
- return <div className="mx-3 lg:mx-6"><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div className="sticky top-16 z-20 bg-main py-1" data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div>{current==='/admin/users'?<main><AdminUsers users={users} totalUsers={26} pageNumber={1} pageSize={20} currentUserId={users[0].id} currentUserRole="superadmin" creatingUser={false} approvalRequired/></main>:current==='/gallery-reference'?<AppGrid contentMain={<main><MediaHeader photos={[]} entity="Video library" entityDescription="1,280 videos"/></main>}/>:<main><AdminInfoPage>{details}</AdminInfoPage></main>}</div>
+ return <div className="mx-3 lg:mx-6"><NavClient user={{name:'Alex Morgan',email:'alex@example.test'}} animate={false} glassy={true}/><div className="sticky top-16 z-20 pb-0.5 pt-0.5" data-admin-navigation><AppGrid contentMain={<AdminInfoNav/>}/></div>{current==='/admin/users'?<main><AdminUsers users={users} totalUsers={26} pageNumber={1} pageSize={20} currentUserId={users[0].id} currentUserRole="superadmin" creatingUser={false} approvalRequired/></main>:current==='/gallery-reference'?<AppGrid contentMain={<main><MediaHeader photos={[]} entity="Video library" entityDescription="1,280 videos"/></main>}/>:current==='/admin/insights'?<main><AdminInfoPage>{details}</AdminInfoPage></main>:<AppGrid contentMain={<main className="w-full min-w-0 pb-10 pt-3 text-main">{details}</main>}/>}</div>
 }
 createRoot(document.getElementById('app')).render(<App/>);`;
 const fixtures = {
@@ -114,11 +114,39 @@ try{
     await page.screenshot({path:join(output,'overflow.png'),fullPage:true});
    }
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Horizontal overflow: ${width} ${theme} ${tab}`);
+   if(tab==='Workers' && await page.getByRole('spinbutton',{name:account.login+' maximum workers'}).count()){
+    for(const control of [page.getByRole('spinbutton',{name:account.login+' maximum workers'}),page.getByRole('button',{name:'Save limit',exact:true})]){
+     const box=await control.evaluate(el=>{const a=el.getBoundingClientRect(),b=el.closest('section').getBoundingClientRect();return{left:a.left,right:a.right,width:a.width,cardLeft:b.left,cardRight:b.right}});
+     assert.ok(box.width>=40&&box.left>=box.cardLeft&&box.right<=box.cardRight,'Worker controls must fit inside their card');
+    }
+   }
+   if(tab==='Activity'&&width>=1280){
+    const positions=await Promise.all(['Media processing','Registration intake','Deletion cleanup'].map(name=>page.getByRole('group',{name:name+' counts',exact:true}).evaluate(el=>el.querySelector('.grid > div').getBoundingClientRect().top)));
+    assert.ok(Math.max(...positions)-Math.min(...positions)<=1,'Workload values must line up across desktop columns');
+   }
    const admin=await page.getByRole('navigation',{name:'Administration'}).evaluate(element=>({scroll:element.scrollWidth,width:element.clientWidth,border:getComputedStyle(element).borderBottomWidth}));assert.ok(admin.scroll<=admin.width);assert.equal(admin.border,'0px');
    if([390,1440].includes(width))await captureMain(page,{path:join(output,`${tab.toLowerCase()}-${theme}-${width}.png`)});
   }
   const positions=await page.evaluate(()=>{const group=document.querySelector('.site-header-controls').getBoundingClientRect(),avatar=document.querySelector('.site-header-avatar').getBoundingClientRect(),slot=document.querySelector('.site-header-avatar-slot').getBoundingClientRect(),arrow=document.querySelector('.site-header-avatar-chevron').getBoundingClientRect();return{groupRight:group.right,avatarLeft:avatar.left,avatarRight:avatar.right,slotRight:slot.right,arrowLeft:arrow.left}});
   assert.ok(positions.avatarLeft>=positions.groupRight);assert.ok(positions.avatarLeft-positions.groupRight<=24);assert.ok(positions.avatarRight<=width);assert.ok(positions.arrowLeft>=positions.slotRight);
+ }
+ await page.setViewportSize({width:390,height:950});await page.getByRole('tab',{name:'Activity',exact:true}).click();await page.getByRole('progressbar').waitFor();await page.evaluate(()=>scrollTo(0,0));
+ const localGap=await page.getByRole('tablist',{name:'Worker views'}).evaluate(list=>list.getBoundingClientRect().top-document.querySelector('h1').closest('header').getBoundingClientRect().bottom);assert.ok(localGap>=0&&localGap<=10,'Worker title and tabs should be close together');
+ for(const theme of ['light','dark']){
+  await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);await page.waitForTimeout(220);await page.evaluate(()=>scrollTo(0,320));
+  const glass=await page.evaluate(()=>{
+   const header=document.querySelector('[data-site-header]'),nav=document.querySelector('nav[aria-label="Administration"]'),active=nav.querySelector('[aria-current="page"]'),inactive=nav.querySelector('a:not([aria-current])');
+   return{headerBlur:getComputedStyle(header).backdropFilter,selectorBlur:getComputedStyle(nav).backdropFilter,gap:nav.getBoundingClientRect().top-header.getBoundingClientRect().bottom,separate:!header.contains(nav)&&!nav.contains(header),active:getComputedStyle(active).backgroundColor,inactive:getComputedStyle(inactive).backgroundColor};
+  });assert.equal(glass.headerBlur,'blur(16px)');assert.equal(glass.selectorBlur,'blur(16px)');assert.ok(glass.separate);assert.ok(glass.gap>=0&&glass.gap<=4);assert.notEqual(glass.active,glass.inactive);
+  await page.screenshot({path:join(output,'navigation-scrolled-'+theme+'-390.png')});
+ }
+ await page.evaluate(()=>{document.documentElement.dataset.headerGlassy='false';scrollTo(0,0)});
+ assert.equal(await page.locator('[data-site-header]').evaluate(el=>getComputedStyle(el).backdropFilter),'none');assert.equal(await page.getByRole('navigation',{name:'Administration'}).evaluate(el=>getComputedStyle(el).backdropFilter),'none');
+ await page.evaluate(()=>{document.documentElement.dataset.headerGlassy='true'});
+ if(process.env.NILEFRAME_UI_AUDIT_ENGINE!=='webkit'){
+  const media=await page.context().newCDPSession(page);await media.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  assert.equal(await page.locator('[data-site-header]').evaluate(el=>getComputedStyle(el).backdropFilter),'none');assert.equal(await page.getByRole('navigation',{name:'Administration'}).evaluate(el=>getComputedStyle(el).backdropFilter),'none');
+  await media.send('Emulation.setEmulatedMedia',{features:[]});await media.detach();
  }
  assert.equal(requests.length,0,'Reading pages must not create enrollments, dispatches or changes');
  await page.getByRole('tab',{name:'Activity',exact:true}).click();
