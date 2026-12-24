@@ -40,5 +40,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Production build with disposable database
         run: pnpm run build
+      - name: Save production build for isolated HTTP audit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: media-panel-production-build
+          include-hidden-files: true
+          retention-days: 1
+          path: |
+            .next/**
+            !.next/cache/**
+            !.next/standalone/**
       - name: Worker registration regressions
         run: node --experimental-strip-types --test workers/backend-orchestrator/test/registration-safety.test.mjs
