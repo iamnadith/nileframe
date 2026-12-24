@@ -1,0 +1,44 @@
+name: Media identity validation
+on:
+  push:
+    branches: [codex/media-identity-validation]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: isolated-ci-fixture
+          POSTGRES_DB: identity_build
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgres://fixture:isolated-ci-fixture@127.0.0.1:5432/identity_build?sslmode=disable
+      POSTGRES_URL: postgres://fixture:isolated-ci-fixture@127.0.0.1:5432/identity_build?sslmode=disable
+      DISABLE_POSTGRES_SSL: '1'
+      AUTH_SECRET: isolated-ci-build-secret-without-production-access
+      NEXT_PUBLIC_DOMAIN: http://localhost:3000
+      NILEFRAME_GITHUB_SCHEDULER: '0'
+      MEDIA_PANEL_BUILD_WORKERS: '2'
+      NEXT_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Production build with disposable database
+        run: pnpm run build
+      - name: Worker registration regressions
+        run: node --experimental-strip-types --test workers/backend-orchestrator/test/registration-safety.test.mjs

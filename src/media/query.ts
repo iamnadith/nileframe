@@ -3,9 +3,11 @@ import {
   sql,
   query,
   withPostgresTransaction,
+  sqlInTransaction,
   type Primitive,
 } from '@/platforms/postgres';
 import { convertArrayToPostgresString } from '@/db';
+import { installMediaIdentitySql } from '../../workers/backend-orchestrator/src/media-identity.mjs';
 import {
   MediaDb,
   MediaDbInsert,
@@ -311,10 +313,15 @@ export const createMediaTable = () =>
     CREATE UNIQUE INDEX IF NOT EXISTS media_reference_code_unique
       ON media (lower(btrim(reference_code)))
       WHERE NULLIF(btrim(reference_code), '') IS NOT NULL;
-  `;
+  `.then(async result => {
+    // Fresh setup may create media after the pool's initial schema check.
+    await query(installMediaIdentitySql);
+    return result;
+  });
 
-// Must provide id as 12-digit media id
-export const insertMediaWithSql = (photo: MediaDbInsert, execute: typeof sql) =>
+// New rows always receive a database identity. Temporary storage filenames or
+// caller-supplied IDs cannot resurrect a deleted record. Consume RETURNING id.
+export const insertMediaWithSql = (photo: Omit<MediaDbInsert, 'id'> & { id?: string }, execute: typeof sql) =>
   execute`
     INSERT INTO media (
       id,
@@ -362,7 +369,7 @@ export const insertMediaWithSql = (photo: MediaDbInsert, execute: typeof sql) =>
       taken_at,
       taken_at_naive
     ) VALUES (
-      ${photo.id},
+      ${null},
       ${photo.url},
       ${photo.extension},
       ${photo.mediaType},
@@ -459,8 +466,27 @@ export const insertMediaWithSql = (photo: MediaDbInsert, execute: typeof sql) =>
     RETURNING id
   `.then(({ rows }) => rows[0]?.id as string | undefined);
 
-export const insertMedia = (photo: MediaDbInsert) =>
-  safelyQuery(() => insertMediaWithSql(photo, sql), 'insertMedia');
+let uploadSourceMapReady: Promise<unknown> | undefined;
+export const insertMedia = (photo: MediaDbInsert, sourceUrl?: string) =>
+  safelyQuery(async () => {
+    if (!sourceUrl) return insertMediaWithSql(photo, sql);
+    uploadSourceMapReady ??= query(`CREATE TABLE IF NOT EXISTS registered_upload_file_map (
+      media_id TEXT PRIMARY KEY,original_file_name TEXT NOT NULL,stored_file_name TEXT NOT NULL,
+      stored_url TEXT NOT NULL,source_url TEXT NOT NULL,
+      updated_at timestamptz DEFAULT now(),created_at timestamptz DEFAULT now()
+    )`).catch(error => { uploadSourceMapReady = undefined; throw error; });
+    await uploadSourceMapReady;
+    return withPostgresTransaction(async client => {
+      const id = await insertMediaWithSql(photo, sqlInTransaction(client));
+      if (!id) throw new Error('Media creation did not return its database identity');
+      await client.query(`INSERT INTO registered_upload_file_map
+        (media_id,original_file_name,stored_file_name,stored_url,source_url)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(media_id) DO NOTHING`,
+      [id,getFileNamePartsFromStorageUrl(sourceUrl).fileName,
+        getFileNamePartsFromStorageUrl(photo.url).fileName,photo.url,sourceUrl]);
+      return id;
+    });
+  }, 'insertMedia');
 
 // Check before moving/processing an upload. The unique index also protects
 // simultaneous saves; normal edits use one atomic UPDATE below.
@@ -1660,6 +1686,20 @@ export const getFirstMediaByStorageUrl = async (url: string) =>
   getMediaByStorageUrl(url).then(photos =>
     photos.length > 0 ? photos[0] : undefined,
   );
+
+// Source maps prove canonical conversion/registration identity; a filename or
+// hash-derived number alone cannot identify a still-existing upload.
+export const getMediaByUploadSourceUrl = async (url: string) => {
+  const exact = await getFirstMediaByStorageUrl(url);
+  if (exact) return exact;
+  const { rows: [table] } = await query<{ available: boolean }>(
+    "SELECT to_regclass('public.registered_upload_file_map') IS NOT NULL AS available");
+  if (!table.available) return undefined;
+  const { rows } = await query<MediaDb>(`SELECT m.* FROM media m
+    JOIN registered_upload_file_map f ON f.media_id=m.id AND f.stored_url=m.url
+    WHERE f.source_url=$1 ORDER BY m.created_at ASC LIMIT 1`, [url]);
+  return parseMediaRowsSafely(rows, 'getMediaByUploadSourceUrl')[0];
+};
 
 export const getMediaByFileNameBase = async (fileNameBase: string) =>
   safelyQuery(

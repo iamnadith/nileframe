@@ -309,16 +309,16 @@ test('scheduled registration claims enforce the configured global concurrency ca
   assert.match(workerSource, /claimRegistrationQueueRow\(env, registerBatchSize\)/);
 });
 
-test('scheduled claims allocate a collision-checked media ID atomically', () => {
+test('scheduled claims allocate a collision-checked copy destination atomically', () => {
   const claimStart = workerSource.indexOf('const claimRegistrationQueueRow');
   const claimEnd = workerSource.indexOf('const getTrackedRegistrationStatuses', claimStart);
   const source = workerSource.slice(claimStart, claimEnd);
 
   assert.match(source, /allocated AS MATERIALIZED/);
-  assert.match(source, /media_id=allocated\.allocated_media_id/);
+  assert.match(source, /destination_id=allocated\.allocated_destination_id/);
   assert.match(source, /NOT EXISTS \([\s\S]*?FROM media existing_media/);
   assert.match(source, /FROM worker_registration_status existing_status/);
-  assert.match(source, /had_media_id/);
+  assert.match(source, /had_destination_id/);
   assert.match(source, /candidate_row\.status='registering'[\s\S]*?THEN 0[\s\S]*?candidate_row\.status='detected' THEN 1/);
 });
 
@@ -444,13 +444,13 @@ test('scheduled scans do not share an in-memory promise across cron events', () 
   assert.match(workerSource, /if \(shareInFlight && scanInFlight\)/);
   assert.match(workerSource, /REGISTRATION_DISCOVERY_CRON/);
   assert.match(workerSource, /registration_claimed/);
-  assert.match(workerSource, /registration_id_allocated/);
+  assert.match(workerSource, /registration_destination_allocated/);
 });
 
 test('registration commit keeps media and source map in one SQL statement', () => {
   assert.match(workerSource, /const commitRegisteredMedia = async/);
-  assert.match(workerSource, /WITH map_upsert AS/);
   assert.match(workerSource, /media_upsert AS/);
+  assert.match(workerSource, /map_upsert AS/);
   assert.match(workerSource, /FROM map_upsert/);
 });
 
@@ -667,10 +667,19 @@ test('deletion removes redundant nested and derivative prefix scans', () => {
       'uploads/token/source-name.mp4',
     ],
   ), [
-    '464439787784',
     'uploads/token/464439787784',
+    '464439787784-poster',
+    '464439787784-preview',
     'uploads/token/source-name',
   ]);
+});
+
+test('deletion never guesses a filename from the public media ID', () => {
+  const prefixes=buildDeletionPrefixes('000000000001',['independent-name'],['uploads/job/independent-name.mp4']);
+  assert.deepEqual(prefixes,['uploads/job/independent-name']);
+  assert.equal(prefixes.some(prefix=>deletionKeyMatchesPrefix('000000000001.mp4',prefix)),false);
+  assert.deepEqual(buildDeletionPrefixes('000000000001',[],[]),[]);
+  assert.deepEqual(buildDeletionPrefixes('another-id',['000000000001'],['uploads/job/000000000001.mp4']),['uploads/job/000000000001']);
 });
 
 test('processor termination returns the claimed job to the retry queue', () => {

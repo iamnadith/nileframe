@@ -7,6 +7,8 @@ import { databaseOptions } from '../../configuration/bootstrap.cjs';
 import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg';
 import { installSupabaseTableSecuritySql } from
   '../../workers/backend-orchestrator/src/supabase-table-security.mjs';
+import { installMediaIdentitySql } from
+  '../../workers/backend-orchestrator/src/media-identity.mjs';
 
 const SUPABASE_LOCK_LEASE_MS = 10 * 60 * 1000;
 const SUPABASE_LOCK_RENEW_MS = 60 * 1000;
@@ -45,6 +47,7 @@ const createPool = () => {
 const registry = globalThis as typeof globalThis & {
   __mediaPanelPostgresPools?: Map<string, Pool>
   __mediaPanelPostgresSecurity?: WeakMap<Pool, Promise<void>>
+  __mediaPanelPostgresIdentity?: WeakMap<Pool, Promise<void>>
 };
 const pools: Map<string, Pool> = registry.__mediaPanelPostgresPools ??= new Map();
 const poolKey = JSON.stringify(poolOptions);
@@ -80,6 +83,16 @@ const connect = async () => {
     }
     await ready;
   }
+  const identities = registry.__mediaPanelPostgresIdentity ??= new WeakMap();
+  let identityReady = identities.get(pool);
+  if (!identityReady) {
+    identityReady = connectToPool().then(async client => {
+      try { await client.query(installMediaIdentitySql); }
+      finally { client.release(); }
+    }).catch(error => { identities.delete(pool); throw error; });
+    identities.set(pool, identityReady);
+  }
+  await identityReady;
   return connectToPool();
 };
 

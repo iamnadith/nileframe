@@ -15,7 +15,6 @@ import {
   normalizeMediaReferenceCode,
 } from '@/media/reference-code';
 import { generateLocalNaivePostgresString, generateLocalPostgresString } from '@/utility/date';
-import { generateMediaNanoid } from '@/utility/nanoid';
 import { assignProcessor, ensureProcessorDevices } from '@/access/processor-devices';
 import {
   type Asset, type CompletedPart, type UploadStorage,
@@ -264,11 +263,6 @@ export async function registerJob(owner: string, id: string, deviceId?: string, 
     const job = await getJob(client, owner, id, true);
     await guard?.(client);
     const processing = job.input.type === 'video';
-    if (job.status === 'registered') return { mediaId: job.media_id, processing };
-    if (job.status !== 'uploaded' || !job.object_url) {
-      throw new UploadError(409, 'upload_not_complete', 'Complete the upload before registration.');
-    }
-    await storageForJob(job);
     const permission = await client.query(`
       SELECT id FROM auth_users WHERE id=$1 AND status='active' AND role IN ('admin','superadmin') FOR SHARE
     `, [owner]);
@@ -277,6 +271,27 @@ export async function registerJob(owner: string, id: string, deviceId?: string, 
       SELECT id FROM nileframe_connector_settings WHERE id AND sync_enabled FOR SHARE
     `);
     if (!enabled.rowCount) throw new UploadError(403, 'upload_unavailable', 'Desktop uploads were paused.');
+    if (job.status === 'registered') {
+      const { rows: [existing] } = await client.query<{ url: string }>(
+        'SELECT url FROM media WHERE id=$1 FOR KEY SHARE', [job.media_id]);
+      if (!existing) throw new UploadError(410, 'media_removed',
+        'This upload was registered and its media was removed. Start a new upload.');
+      if (existing.url !== job.object_url) {
+        const { rows: [table] } = await client.query<{ available: boolean }>(
+          "SELECT to_regclass('public.registered_upload_file_map') IS NOT NULL AS available");
+        const mapped = table.available && await client.query(`SELECT media_id FROM registered_upload_file_map
+          WHERE media_id=$1 AND source_url=$2 AND stored_url=$3`, [job.media_id,job.object_url,existing.url]);
+        if (!mapped || !mapped.rowCount) throw new UploadError(409, 'receipt_source_mismatch',
+          'The media record no longer matches the original upload source.');
+      }
+      // A canonical conversion can replace the source URL. An old job can
+      // never create a new record or take ownership of another source's ID.
+      return { mediaId: job.media_id, processing };
+    }
+    if (job.status !== 'uploaded' || !job.object_url) {
+      throw new UploadError(409, 'upload_not_complete', 'Complete the upload before registration.');
+    }
+    await storageForJob(job);
     // A job directory plus a preserved filename can exceed older URL columns.
     // Widen only when needed, before publication; keep lock waits bounded.
     if (job.object_url.length > 255) await client.query(`
@@ -294,7 +309,6 @@ export async function registerJob(owner: string, id: string, deviceId?: string, 
     const media = job.input;
     const editorial = job.details ? editorialValues(job.details) : {};
     const mediaId = await insertMediaWithSql({
-      id: generateMediaNanoid(),
       url: job.object_url,
       extension: extensionFor(media),
       mediaType: media.type,

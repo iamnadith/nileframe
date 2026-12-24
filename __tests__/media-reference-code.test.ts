@@ -1,6 +1,6 @@
 /** @jest-environment ./test/pglite-environment.cjs */
 import type { PGlite } from '@electric-sql/pglite';
-import { createMediaTable, insertMedia, updateMedia, getMediaPage, assertMediaReferenceCodeAvailable, consolidateDuplicateMediaRecords, cleanupExactDuplicateMediaRecords } from '@/media/query';
+import { createMediaTable, insertMedia, updateMedia, getMediaPage, getMediaByUploadSourceUrl, assertMediaReferenceCodeAvailable, consolidateDuplicateMediaRecords, cleanupExactDuplicateMediaRecords } from '@/media/query';
 import { safelyQuery } from '@/db/query';
 import { MIGRATIONS } from '@/db/migration';
 import { getKeywordsForMedia, parseMediaFromDb, type MediaDbInsert, type MediaDb } from '@/media';
@@ -18,6 +18,8 @@ const mockQuery = async (text: string, params: unknown[] = []) => {
 jest.mock('@/platforms/postgres', () => ({
   query: (...args: [string, unknown[]?]) => mockQuery(...args),
   sql: (parts: TemplateStringsArray, ...values: unknown[]) =>
+    mockQuery(parts.reduce((text, part, index) => text + (index ? `$${index}` : '') + part, ''), values),
+  sqlInTransaction: () => (parts: TemplateStringsArray, ...values: unknown[]) =>
     mockQuery(parts.reduce((text, part, index) => text + (index ? `$${index}` : '') + part, ''), values),
   withPostgresTransaction: async (run: (client: unknown) => Promise<unknown>) => {
     await mockDb.exec('BEGIN');
@@ -37,7 +39,9 @@ jest.mock('@/app/config', () => ({
   getBaseUrl: () => 'https://fixture.test',
 }));
 jest.mock('@/media/storage/virtual', () => ({ isVirtualStorageVideoId: () => false }));
-jest.mock('@/platforms/storage', () => ({}));
+jest.mock('@/platforms/storage', () => ({
+  getFileNamePartsFromStorageUrl: (url: string) => ({ fileName: new URL(url).pathname.split('/').at(-1) }),
+}));
 jest.mock('@/utility/nanoid', () => ({ generateMediaNanoid: () => '100000000099' }));
 
 const media = (id: string, code?: string | null): MediaDbInsert => ({
@@ -75,14 +79,16 @@ beforeEach(async () => { await mockDb.exec('TRUNCATE media CASCADE'); });
 afterAll(async () => { await mockDb?.close(); });
 
 it('preserves the exact code, including leading zeroes, separately from the ID and title', async () => {
-  await insertMedia(media('100000000001', '  0007-AB  '));
+  const id = await insertMedia(media('100000000001', '  0007-AB  '));
+  expect(id).toMatch(/^\d{12}$/);
+  expect(id).not.toBe('100000000001');
   expect((await mockQuery('SELECT id,title,reference_code FROM media')).rows[0])
-    .toEqual({ id: '100000000001', title: 'A video', reference_code: '0007-AB' });
+    .toEqual({ id, title: 'A video', reference_code: '0007-AB' });
 });
 
 it('preserves a code through worker upserts and updates that omit it, and allows explicit clearing', async () => {
   const original = media('100000000001', 'VID-001');
-  await insertMedia(original);
+  original.id = (await insertMedia(original))!;
   await insertMedia({ ...media('100000000002'), url: original.url });
   await insertMedia({ ...media('100000000002', null), url: original.url });
   await updateMedia({ ...media(original.id), title: 'New title' });
@@ -94,7 +100,7 @@ it('preserves a code through worker upserts and updates that omit it, and allows
 });
 
 it('enforces case-insensitive uniqueness in the database while allowing multiple empty codes', async () => {
-  await insertMedia(media('100000000001', 'MOV-007'));
+  const id = await insertMedia(media('100000000001', 'MOV-007'));
   const report = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
     await expect(insertMedia(media('100000000002', '  mov-007 ')))
@@ -103,28 +109,28 @@ it('enforces case-insensitive uniqueness in the database while allowing multiple
   await insertMedia(media('100000000002'));
   await insertMedia(media('100000000003', '   '));
   expect((await mockQuery('SELECT id FROM media')).rows).toHaveLength(3);
-  await expect(assertMediaReferenceCodeAvailable('MOV-007', '100000000001')).resolves.toBeUndefined();
+  await expect(assertMediaReferenceCodeAvailable('MOV-007', id)).resolves.toBeUndefined();
   await expect(assertMediaReferenceCodeAvailable('mov-007')).rejects.toThrow(MEDIA_REFERENCE_CODE_CONFLICT);
 });
 
 it('finds literal reference codes through the existing media search with visibility filters intact', async () => {
-  await insertMedia(media('100000000001', 'MV_0007'));
+  const id = await insertMedia(media('100000000001', 'MV_0007'));
   await insertMedia({ ...media('100000000002', 'MV_0007-PRIVATE'), hidden: true });
   const page = await getMediaPage({ query: 'MV_0007', limit: 10, sortBy: 'takenAt' });
-  expect(page.photos.map(item => item.id)).toEqual(['100000000001']);
+  expect(page.photos.map(item => item.id)).toEqual([id]);
   expect(page.photos[0].referenceCode).toBe('MV_0007');
   expect(getKeywordsForMedia(page.photos[0])).toContain('mv_0007');
 });
 
 it('upgrades an existing table without changing its media and can repeat the migration safely', async () => {
-  await insertMedia(media('100000000001'));
+  const id = await insertMedia(media('100000000001'));
   await mockDb.exec('ALTER TABLE media DROP COLUMN reference_code');
   await safelyQuery(() => mockQuery('SELECT reference_code FROM media'), 'referenceCodeMigration');
   const migration = MIGRATIONS.find(item => item.label === '17: Media Reference Codes')!;
   await migration.run();
   await migration.run();
   expect((await mockQuery('SELECT id,reference_code FROM media')).rows)
-    .toEqual([{ id: '100000000001', reference_code: null }]);
+    .toEqual([{ id, reference_code: null }]);
   const indexes = await mockQuery("SELECT indexname FROM pg_indexes WHERE indexname='media_reference_code_unique'");
   expect(indexes.rows).toHaveLength(1);
 });
@@ -151,31 +157,64 @@ it('retains the code in both full and lightweight media records', async () => {
 });
 
 it('transfers a code during canonical consolidation and refuses to discard two distinct codes', async () => {
-  await insertMedia(media('100000000001'));
-  await insertMedia(media('100000000002', 'KEEP-007'));
-  await mockQuery('INSERT INTO album_media VALUES ($1,$2,$3)', ['album', '100000000002', 7]);
-  await consolidateDuplicateMediaRecords('100000000001', ['100000000002']);
+  const canonical = (await insertMedia(media('100000000001')))!;
+  const duplicate = (await insertMedia(media('100000000002', 'KEEP-007')))!;
+  await mockQuery('INSERT INTO album_media VALUES ($1,$2,$3)', ['album', duplicate, 7]);
+  await consolidateDuplicateMediaRecords(canonical, [duplicate]);
   expect((await mockQuery('SELECT id,reference_code FROM media')).rows)
-    .toEqual([{ id: '100000000001', reference_code: 'KEEP-007' }]);
+    .toEqual([{ id: canonical, reference_code: 'KEEP-007' }]);
   expect((await mockQuery('SELECT * FROM album_media')).rows)
-    .toEqual([{ album_id: 'album', media_id: '100000000001', sort_order: 7 }]);
-  await insertMedia(media('100000000002', 'OTHER-008'));
-  await expect(consolidateDuplicateMediaRecords('100000000001', ['100000000002']))
+    .toEqual([{ album_id: 'album', media_id: canonical, sort_order: 7 }]);
+  const later = (await insertMedia(media('100000000002', 'OTHER-008')))!;
+  await expect(consolidateDuplicateMediaRecords(canonical, [later]))
     .rejects.toThrow('different reference codes');
   expect((await mockQuery('SELECT id FROM media')).rows).toHaveLength(2);
   expect((await mockQuery('SELECT * FROM album_media')).rows)
-    .toEqual([{ album_id: 'album', media_id: '100000000001', sort_order: 7 }]);
+    .toEqual([{ album_id: 'album', media_id: canonical, sort_order: 7 }]);
 });
 
 it('never removes a coded duplicate when the proposed canonical record is missing', async () => {
-  await insertMedia(media('100000000002', 'KEEP-007'));
+  const id = (await insertMedia(media('100000000002', 'KEEP-007')))!;
   const report = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await expect(consolidateDuplicateMediaRecords('100000000001', ['100000000002']))
+    await expect(consolidateDuplicateMediaRecords('missing-id', [id]))
       .rejects.toThrow('record to keep was not found');
   } finally { report.mockRestore(); }
   expect((await mockQuery('SELECT id,reference_code FROM media')).rows)
-    .toEqual([{ id: '100000000002', reference_code: 'KEEP-007' }]);
+    .toEqual([{ id, reference_code: 'KEEP-007' }]);
+});
+
+it.each(['photo','video'] as const)('allocates a fresh %s ID after deletion even with an identical caller ID and source', async mediaType => {
+  const record = { ...media('100000000050'), mediaType };
+  const first = await insertMedia(record);
+  await mockQuery('DELETE FROM media WHERE id=$1', [first]);
+  const second = await insertMedia(record);
+  expect(second).not.toBe(first);
+  expect(await insertMedia(record)).toBe(second);
+});
+
+it('atomically binds the original website upload and resolves its live record after conversion', async () => {
+  const record=media('storage-name');
+  const source='https://fixture.test/uploads/original.mkv';
+  const id=await insertMedia(record,source);
+  expect((await getMediaByUploadSourceUrl(source))?.id).toBe(id);
+  const canonical='https://fixture.test/canonical.mp4';
+  await mockQuery('UPDATE media SET url=$2 WHERE id=$1',[id,canonical]);
+  await mockQuery('UPDATE registered_upload_file_map SET stored_url=$2 WHERE media_id=$1',[id,canonical]);
+  expect((await getMediaByUploadSourceUrl(source))?.id).toBe(id);
+  await mockQuery('DELETE FROM media WHERE id=$1',[id]);
+  expect(await getMediaByUploadSourceUrl(source)).toBeUndefined();
+  expect(await insertMedia(record,source)).not.toBe(id);
+});
+
+it('rolls back website media creation when its source binding fails', async () => {
+  await insertMedia(media('setup-map'),'https://fixture.test/setup-source.mp4');
+  await mockDb.exec("ALTER TABLE registered_upload_file_map ADD CONSTRAINT fixture_source CHECK(source_url NOT LIKE '%reject%')");
+  const record=media('rejected-map');
+  const report=jest.spyOn(console,'log').mockImplementation(()=>{});
+  try { await expect(insertMedia(record,'https://fixture.test/reject.mp4')).rejects.toMatchObject({code:'23514'}); }
+  finally { report.mockRestore(); await mockDb.exec('ALTER TABLE registered_upload_file_map DROP CONSTRAINT fixture_source'); }
+  expect((await mockQuery('SELECT id FROM media WHERE url=$1',[record.url])).rows).toHaveLength(0);
 });
 
 it('keeps the coded record during legacy URL cleanup and refuses ambiguous coded duplicates', async () => {

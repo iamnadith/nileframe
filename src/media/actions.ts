@@ -31,6 +31,7 @@ import {
 
 
   getMediaByStorageUrl,
+  getMediaByUploadSourceUrl,
   getMediaByFileNameBase,
   consolidateDuplicateMediaRecords,
   cleanupExactDuplicateMediaRecords,
@@ -167,15 +168,15 @@ const GENERATED_MEDIA_TITLE_PATTERN = /^\d{12}(?:[-_].*)?$/;
 const uploadProcessingPromises = new Map<string, Promise<void>>();
 let uploadProcessingQueue: Promise<void> = Promise.resolve();
 
-const generateUniqueMediaId = async () => {
+const generateUploadFileToken = async () => {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const id = generateMediaNanoid();
     if (!await getMedia(id, true)) { return id; }
   }
-  throw new Error('Unable to generate a unique media id.');
+  throw new Error('Unable to choose an upload filename.');
 };
 
-const generateStableUploadMediaId = (url: string) =>
+const stableUploadFileToken = (url: string) =>
   (BigInt(`0x${createHash('sha256')
     .update(decodeURIComponent(url).split('?')[0])
     .digest('hex')
@@ -183,15 +184,12 @@ const generateStableUploadMediaId = (url: string) =>
     .toString()
     .padStart(12, '0');
 
+// Filename tokens only choose storage destinations. Public IDs come from INSERT RETURNING.
 const getUploadProcessingIdentity = (
   url: string,
   _originalFileName?: string,
 ) => {
   const decodedUrl = decodeURIComponent(url ?? '').split('?')[0];
-  const { fileNameBase } = getFileNamePartsFromStorageUrl(decodedUrl);
-  if (GENERATED_MEDIA_ID_PATTERN.test(fileNameBase)) {
-    return fileNameBase;
-  }
   return decodedUrl;
 };
 
@@ -237,10 +235,12 @@ const titleForMediaProcessing = (
 
 const collectMediaMatches = async ({
   ids = [],
+  trustedIds = [],
   urls = [],
   fileNameBases: _fileNameBases = [],
 }: {
   ids?: (string | undefined)[]
+  trustedIds?: (string | undefined)[]
   urls?: (string | undefined)[]
   fileNameBases?: (string | undefined)[]
 }) => {
@@ -251,7 +251,7 @@ const collectMediaMatches = async ({
   void _fileNameBases;
   const matchingMediaMap = new Map<string, Media>();
   await Promise.all([
-    ...Array.from(new Set(ids.filter((id): id is string => Boolean(id))))
+    ...Array.from(new Set(ids.filter((id): id is string => Boolean(id) && trustedIds.includes(id))))
       .map(async id => {
         const media = await getMedia(id, true);
         if (media) { matchingMediaMap.set(media.id, media); }
@@ -267,33 +267,8 @@ const collectMediaMatches = async ({
 
 export const findProcessedUploadMedia = async (
   url: string,
-  originalFileName?: string,
-) => {
-  const { fileNameBase } = getFileNamePartsFromStorageUrl(url);
-  const generatedFileNameMediaId = GENERATED_MEDIA_ID_PATTERN.test(fileNameBase)
-    ? fileNameBase
-    : undefined;
-  const stableUploadMediaId = UNIQUE_MEDIA_NAMES
-    ? generateStableUploadMediaId(url)
-    : undefined;
-  const originalBase = originalFileName
-    ? sanitizeStorageFileNameBase(originalFileName.replace(/\.[^/.]+$/, ''))
-    : undefined;
-  const matches = await collectMediaMatches({
-    ids: [generatedFileNameMediaId, stableUploadMediaId],
-    urls: [url],
-    fileNameBases: [
-      generatedFileNameMediaId,
-      stableUploadMediaId,
-      originalBase,
-    ],
-  });
-  const { canonical } = splitCanonicalMedia(matches, [
-    generatedFileNameMediaId,
-    stableUploadMediaId,
-  ]);
-  return canonical;
-};
+  _originalFileName?: string,
+) => getMediaByUploadSourceUrl(url);
 
 const splitCanonicalMedia = (
   mediaItems: Media[],
@@ -335,6 +310,7 @@ const saveMediaRecord = async (
   const fileNameBase = getFileNamePartsFromStorageUrl(photo.url).fileNameBase;
   const initialMatches = await collectMediaMatches({
     ids: [photo.id, urlOwner?.id, ...(extraMatches?.ids ?? [])],
+    trustedIds: extraMatches?.ids,
     urls: [photo.url, ...(extraMatches?.urls ?? [])],
     fileNameBases: [fileNameBase, ...(extraMatches?.fileNameBases ?? [])],
   });
@@ -354,10 +330,10 @@ const saveMediaRecord = async (
     return photo.id;
   }
 
-  const insertedId = await insertMedia(photo);
-  if (insertedId) {
-    photo.id = insertedId;
-  }
+  const sourceUrl = extraMatches?.urls?.find((url): url is string => Boolean(url)) ?? photo.url;
+  const insertedId = await insertMedia(photo, sourceUrl);
+  if (!insertedId) throw new Error('Media creation did not return its database identity');
+  photo.id = insertedId;
 
   const postSaveMatches = await collectMediaMatches({
     ids: [photo.id, ...(extraMatches?.ids ?? [])],
@@ -505,7 +481,7 @@ export const createMediaAction = async (formData: FormData) =>
     const photo =
       await convertMediaFormWithGroups(formData);
     if (!formData.get('id')) {
-      photo.id = await generateUniqueMediaId();
+      photo.id = await generateUploadFileToken();
     }
     // A create/re-register form with an empty code must not clear a code
     // already owned by the canonical record. Clearing belongs to editing.
@@ -537,13 +513,18 @@ export const createMediaAction = async (formData: FormData) =>
       VIDEO_EXTENSION_SET.has(extensionLower)
       ? 'video'
       : photo.mediaType;
+    const existingFormMedia = formData.get('id') ? await getMedia(photo.id, true) : undefined;
+    const uploadSourceUrl = photo.url;
+    const registrationFileNameBase = existingFormMedia
+      ? getFileNamePartsFromStorageUrl(existingFormMedia.url).fileNameBase
+      : photo.id;
     const convertedMedia = await convertUploadToMedia({
       uploadUrl: photo.url,
 
       originalFileName: originalFileNameFromForm,
       mediaType: mediaTypeForUpload,
       preferredFileNameBase: UNIQUE_MEDIA_NAMES
-        ? photo.id
+        ? registrationFileNameBase
         : undefined,
     });
     const convertedFileNameBase =
@@ -553,9 +534,9 @@ export const createMediaAction = async (formData: FormData) =>
         originalFileNameFromForm.replace(/\.[^/.]+$/, ''),
       )
       : undefined;
-    if (UNIQUE_MEDIA_NAMES && convertedFileNameBase !== photo.id) {
+    if (UNIQUE_MEDIA_NAMES && convertedFileNameBase !== registrationFileNameBase) {
       throw new Error(
-        `Unique media creation failed: expected ${photo.id}, ` +
+        `Unique media creation failed: expected ${registrationFileNameBase}, ` +
         `got ${convertedFileNameBase}`,
       );
     }
@@ -572,7 +553,9 @@ export const createMediaAction = async (formData: FormData) =>
     
     if (convertedMedia?.url) {
       applyConvertedMediaToMedia(photo, convertedMedia);
-      await saveMediaRecord(photo, [photo.id]);
+      await saveMediaRecord(photo, [photo.id], {
+        ids: formData.get('id') ? [photo.id] : [], urls: [uploadSourceUrl],
+      });
       await addAlbumTitlesToMedia(albumTitles, photo.id, false);
 
       revalidateAllKeysAndPaths();
@@ -759,21 +742,15 @@ const addUpload = async ({
             originalFileName.replace(/\.[^/.]+$/, ''),
           )
           : undefined;
-        const overwriteExistingMedia =
-          (overwriteMediaId
-            ? await getMedia(overwriteMediaId, true)
-            : lockedGeneratedFileNameBase
-              ? await getMedia(lockedGeneratedFileNameBase, true)
-              : undefined) ??
-          (lockedGeneratedFileNameBase
-            ? await getMediaByFileNameBase(lockedGeneratedFileNameBase)
-            : undefined);
+        const overwriteExistingMedia = overwriteMediaId
+          ? await getMedia(overwriteMediaId, true)
+          : (await getMediaByStorageUrl(overwriteTargetUrls?.url ?? url))[0];
         const overwriteTargetFromArgs =
           overwriteTargetUrls?.url
             ? getFileNamePartsFromStorageUrl(overwriteTargetUrls.url)
             : undefined;
         const resolvedPreferredFileNameBase = UNIQUE_MEDIA_NAMES
-          ? overwriteExistingMedia?.id ?? preferredFileNameBase
+          ? (overwriteExistingMedia ? getFileNamePartsFromStorageUrl(overwriteExistingMedia.url).fileNameBase : undefined) ?? preferredFileNameBase
           : overwriteExistingMedia
             ? (
               preferredFileNameBase ??
@@ -784,16 +761,16 @@ const addUpload = async ({
             : preferredFileNameBase ??
               derivedBaseFromOriginal ??
               overwriteTargetFromArgs?.fileNameBase;
-        const stableUploadMediaId = UNIQUE_MEDIA_NAMES
-          ? generateStableUploadMediaId(url)
+        const stableUploadFileTokenValue = UNIQUE_MEDIA_NAMES
+          ? stableUploadFileToken(url)
           : undefined;
         const mediaId = overwriteExistingMedia?.id ??
           lockedGeneratedFileNameBase ??
-          stableUploadMediaId ??
-          await generateUniqueMediaId();
+          stableUploadFileTokenValue ??
+          await generateUploadFileToken();
         const conversionPreferredFileNameBase = UNIQUE_MEDIA_NAMES
           ? (
-            overwriteExistingMedia?.id ??
+            (overwriteExistingMedia ? getFileNamePartsFromStorageUrl(overwriteExistingMedia.url).fileNameBase : undefined) ??
             lockedGeneratedFileNameBase ??
             mediaId
           )
@@ -843,10 +820,11 @@ const addUpload = async ({
           );
         }
         const matchingMedia = await collectMediaMatches({
+          trustedIds: [overwriteExistingMedia?.id],
           ids: [
             overwriteExistingMedia?.id,
             mediaId,
-            stableUploadMediaId,
+            stableUploadFileTokenValue,
             lockedGeneratedFileNameBase,
           ],
           urls: [
@@ -870,7 +848,7 @@ const addUpload = async ({
         } = splitCanonicalMedia(matchingMedia, [
           existingMediaWithConvertedUrl?.id,
           mediaId,
-          stableUploadMediaId,
+          stableUploadFileTokenValue,
           lockedGeneratedFileNameBase,
           overwriteExistingMedia?.id,
         ]);
@@ -928,8 +906,9 @@ const addUpload = async ({
           await saveMediaRecord(photo, [
             existingMedia.id,
             mediaId,
-            stableUploadMediaId,
+            stableUploadFileTokenValue,
           ], {
+            ids: [existingMedia.id],
             urls: [url, convertedMedia.url, overwriteTargetUrls?.url],
             fileNameBases: [
               convertedFileNameBase,
@@ -942,7 +921,7 @@ const addUpload = async ({
         } else {
           await saveMediaRecord(photo, [
             mediaId,
-            stableUploadMediaId,
+            stableUploadFileTokenValue,
             lockedGeneratedFileNameBase,
           ], {
             ids: [overwriteExistingMedia?.id],
@@ -1073,14 +1052,15 @@ const addFailedVideoUploadFromStorage = async ({
   const overwriteTargetFromArgs = overwriteTargetUrls?.url
     ? getFileNamePartsFromStorageUrl(overwriteTargetUrls.url)
     : undefined;
-  const stableUploadMediaId = UNIQUE_MEDIA_NAMES
-    ? generateStableUploadMediaId(url)
+  const stableUploadFileTokenValue = UNIQUE_MEDIA_NAMES
+    ? stableUploadFileToken(url)
     : undefined;
-  const generatedFileNameMediaId = GENERATED_MEDIA_ID_PATTERN.test(fileNameBase)
+  const generatedFileNameToken = GENERATED_MEDIA_ID_PATTERN.test(fileNameBase)
     ? fileNameBase
     : undefined;
   const initialMatches = await collectMediaMatches({
-    ids: [overwriteMediaId, generatedFileNameMediaId, stableUploadMediaId],
+    ids: [overwriteMediaId, generatedFileNameToken, stableUploadFileTokenValue],
+    trustedIds: [overwriteMediaId],
     urls: [url, overwriteTargetUrls?.url],
     fileNameBases: [
       fileNameBase,
@@ -1091,13 +1071,13 @@ const addFailedVideoUploadFromStorage = async ({
   });
   const { canonical: overwriteExistingMedia } = splitCanonicalMedia(
     initialMatches,
-    [overwriteMediaId, generatedFileNameMediaId, stableUploadMediaId],
+    [overwriteMediaId, generatedFileNameToken, stableUploadFileTokenValue],
   );
   const mediaId = overwriteExistingMedia?.id ??
     overwriteMediaId ??
-    generatedFileNameMediaId ??
-    stableUploadMediaId ??
-    await generateUniqueMediaId();
+    generatedFileNameToken ??
+    stableUploadFileTokenValue ??
+    await generateUploadFileToken();
   const overwriteTargetFileName = overwriteExistingMedia?.url
     ? getFileNamePartsFromStorageUrl(overwriteExistingMedia.url).fileName
     : overwriteTargetFromArgs?.fileName;
@@ -1115,12 +1095,13 @@ const addFailedVideoUploadFromStorage = async ({
   }
   let finalFileNameBase = getFileNamePartsFromStorageUrl(finalUrl).fileNameBase;
   const saveMatches = await collectMediaMatches({
+    trustedIds: [overwriteExistingMedia?.id, overwriteMediaId],
     ids: [
       overwriteExistingMedia?.id,
       mediaId,
       overwriteMediaId,
-      generatedFileNameMediaId,
-      stableUploadMediaId,
+      generatedFileNameToken,
+      stableUploadFileTokenValue,
     ],
     urls: [url, finalUrl, overwriteTargetUrls?.url],
     fileNameBases: [
@@ -1139,8 +1120,8 @@ const addFailedVideoUploadFromStorage = async ({
     mediaId,
     overwriteExistingMedia?.id,
     overwriteMediaId,
-    generatedFileNameMediaId,
-    stableUploadMediaId,
+    generatedFileNameToken,
+    stableUploadFileTokenValue,
   ]);
   if (finalTransferError && existingMediaForSave?.url) {
     finalUrl = existingMediaForSave.url;
@@ -1185,9 +1166,10 @@ const addFailedVideoUploadFromStorage = async ({
         existingMediaForSave.id,
         mediaId,
         overwriteMediaId,
-        generatedFileNameMediaId,
-        stableUploadMediaId,
+        generatedFileNameToken,
+        stableUploadFileTokenValue,
       ], {
+        ids: [existingMediaForSave.id],
         urls: [url, photo.url, finalUrl, overwriteTargetUrls?.url],
         fileNameBases: [
           fileNameBase,
@@ -1202,8 +1184,8 @@ const addFailedVideoUploadFromStorage = async ({
       await saveMediaRecord(photo, [
         mediaId,
         overwriteMediaId,
-        generatedFileNameMediaId,
-        stableUploadMediaId,
+        generatedFileNameToken,
+        stableUploadFileTokenValue,
       ], {
         urls: [url, finalUrl, overwriteTargetUrls?.url],
         fileNameBases: [
@@ -1237,7 +1219,7 @@ const addFailedVideoUploadFromStorage = async ({
     await addMediaAlbumIds([photo.id], albumIds);
   }
   const postSaveMatches = await collectMediaMatches({
-    ids: [photo.id, mediaId, overwriteMediaId, generatedFileNameMediaId, stableUploadMediaId],
+    ids: [photo.id, mediaId, overwriteMediaId, generatedFileNameToken, stableUploadFileTokenValue],
     urls: [url, photo.url, finalUrl, overwriteTargetUrls?.url],
     fileNameBases: [
       fileNameBase,
