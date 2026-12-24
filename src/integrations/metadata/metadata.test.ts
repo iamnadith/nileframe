@@ -14,6 +14,9 @@ jest.mock('@/platforms/postgres',()=>({query:(...args:[string,unknown[]?])=>mock
   const task=mockTail.catch(()=>undefined).then(async()=>{await mockDb.exec('BEGIN');try{const result=await callback({query:mockQuery});await mockDb.exec('COMMIT');return result;}catch(error){await mockDb.exec('ROLLBACK');throw error;}});mockTail=task;return task;
 }}));
 jest.mock('@/media/reference-code-configuration',()=>({mediaReferenceCodesEnabled:async()=>mockCodes}));
+jest.mock('@/platforms/storage',()=>({
+  storageTypeFromUrl:()=> 'drive', getStorageKeyFromUrl:(url:string)=>new URL(url).pathname.slice(1),
+}));
 jest.mock('@/access/uploads/jobs',()=>{
   const {z}=jest.requireActual('zod');
   class UploadError extends Error{constructor(readonly status:number,readonly code:string,message:string){super(message);}}
@@ -30,7 +33,7 @@ beforeAll(async()=>{
     CREATE TABLE auth_users(id uuid PRIMARY KEY,status text,role text,email_verified boolean,login_verification_nonce text,registration_approval text DEFAULT 'approved');
     CREATE TABLE nileframe_connector_settings(id boolean PRIMARY KEY,sync_enabled boolean);
     INSERT INTO nileframe_connector_settings VALUES(true,true);
-    CREATE TABLE media(id text PRIMARY KEY,title text,reference_code text,caption text,semantic_description text,tags text[],categories text[],studio text,performers text[],content_type text[],hidden boolean,exclude_from_feeds boolean,transcode_status text,media_type text DEFAULT 'video',custom_groups jsonb NOT NULL DEFAULT '{}',updated_at timestamptz DEFAULT now());
+    CREATE TABLE media(id text PRIMARY KEY,url text,title text,reference_code text,caption text,semantic_description text,tags text[],categories text[],studio text,performers text[],content_type text[],hidden boolean,exclude_from_feeds boolean,transcode_status text,media_type text DEFAULT 'video',custom_groups jsonb NOT NULL DEFAULT '{}',updated_at timestamptz DEFAULT now());
     CREATE UNIQUE INDEX media_reference_code_unique ON media(lower(btrim(reference_code))) WHERE nullif(btrim(reference_code),'') IS NOT NULL;`);
   await mockQuery("INSERT INTO auth_users(id,status,role,email_verified,login_verification_nonce) VALUES($1,'active','admin',true,null)",[user.id]);
   await createAsset(user,input());
@@ -48,7 +51,7 @@ it('rechecks grant approval inside the metadata transaction before writing',asyn
   expect((await mockQuery('SELECT title FROM media WHERE id=$1',[id])).rows[0].title).toBe('Source title');
 });
 afterAll(async()=>{await mockTail.catch(()=>undefined);await mockDb.close();});
-async function registered(){const file=input();await createAsset(user,file);const id=randomUUID().slice(0,12);await mockQuery(`INSERT INTO media(id,title,tags,hidden,transcode_status) VALUES($1,'Source title','{}',false,'pending')`,[id]);await mockQuery("UPDATE nileframe_desktop_uploads SET media_id=$2,status='registered' WHERE id=$1",[file.upload.id,id]);return {file,id};}
+async function registered(){const file=input();await createAsset(user,file);const id=randomUUID().slice(0,12),url='https://storage.test/desktop/'+file.upload.id+'/file.mp4';await mockQuery(`INSERT INTO media(id,url,title,tags,hidden,transcode_status) VALUES($1,$2,'Source title','{}',false,'pending')`,[id,url]);await mockQuery("UPDATE nileframe_desktop_uploads SET media_id=$2,status='registered',object_url=$3 WHERE id=$1",[file.upload.id,id,url]);return {file,id};}
 const sync=(file:ReturnType<typeof input>,patch:Record<string,unknown>,revision=0,requestId=randomUUID())=>syncAssetMetadata(user,file.upload.id,file.generation,metadataSync.parse({patch,revision,requestId}));
 const customGroups:MediaGroup[]=[
   {id:'custom-directors',slug:'directors',label:'Directors',source:'custom',scope:'video',enabled:true,removed:false},

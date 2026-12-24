@@ -62,8 +62,15 @@ export async function assetReceipt(user:ProjectUser,id:string){
   // Registration is authoritative in the upload row. This also reconciles a
   // crash between its commit and recording the integration receipt.
   if(job.mediaId&&!binding.media_id)await query('UPDATE nileframe_project_assets SET media_id=$3 WHERE client_id=$1 AND asset_id=$2 AND media_id IS NULL',[user.clientId,binding.asset_id,job.mediaId]);
+  let mediaState:'present'|'deleted'|null=null;
+  if(job.status==='registered'&&job.mediaId){
+    // A missing processor status also occurs for existing photos and videos.
+    // Verify the source as well: a numeric media ID may have been reused.
+    const {receiptMediaState}=await import('./receipt-media');
+    mediaState=await receiptMediaState(job.mediaId,object);
+  }
   const {rows:[cursor]}=await query<{cursor:string}>('SELECT coalesce(max(id),0)::text AS cursor FROM nileframe_project_events WHERE client_id=$1 AND asset_id=$2',[user.clientId,binding.asset_id]);
-  return {...job,assetId:binding.asset_id,workId:binding.work_id,uploadId:id,installationId:binding.installation_id,generation:binding.generation,
+  return {...job,mediaState,assetId:binding.asset_id,workId:binding.work_id,uploadId:id,installationId:binding.installation_id,generation:binding.generation,
     declaredSha256:binding.declared_sha256,checksumVerifiedByPanel:false,storage:object.storage,objectKey:object.object_key,
     metadataRevision:binding.metadata_revision,eventCursor:cursor.cursor};
 }

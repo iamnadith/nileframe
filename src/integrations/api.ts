@@ -16,6 +16,7 @@ export async function integrationRequest(request:Request,path:string[]){
     const method=request.method,route=path.join('/');
     if(route==='capabilities'&&method==='GET')return response({version:1,authorization:'Nileframe OAuth Bearer',installationHeader:'X-Nileframe-Installation',
       endpoints:{session:'/api/v1/integrations/session',uploads:'/api/v1/integrations/uploads',groups:'/api/v1/integrations/groups'},registrationOwner:'media-panel',processingOwner:'media-panel',
+      assetReceipt:{mediaState:['present','deleted',null]},
       metadataFields:['title','referenceCode','caption','semanticDescription','tags','categories','studio','performers','contentType','hidden','excludeFromFeeds','customGroups'],metadataSync:'three-way',localApproval:true,
       customGroups:{catalogRevisionField:'groupCatalogRevision',assignments:'existing-video-compatible-custom-groups',conflictKeyPrefix:'customGroups.'},metadataLimits});
     const scope=path.at(-1)==='metadata'||route==='groups'?'media:metadata':'media:upload',user=await projectUser(request,scope);
