@@ -38,6 +38,19 @@ jobs:
           node-version: '24'
       - run: npm install --global pnpm@10.20.0
       - run: pnpm install --frozen-lockfile
+      - name: Add isolated HTTP audit fixture
+        run: |
+          node --input-type=module <<'JS'
+          import {mkdir,writeFile} from 'node:fs/promises';
+          await mkdir('app/api/fixture-ready',{recursive:true});
+          await writeFile('app/api/fixture-ready/route.ts', `import {ensureAuthTables} from '@/auth/users';
+          import {syncAccessMembership} from '@/access/sync';
+          import {getGroupCatalog} from '@/groups/server';
+          import {ensureWebSessionTables} from '@/auth/web-sessions';
+          export async function POST(){return Response.json({status:await syncAccessMembership()});}
+          export async function GET(){await ensureAuthTables();await ensureWebSessionTables();return Response.json({ready:true,groupCatalog:await getGroupCatalog()});}`);
+          await writeFile('app/layout.tsx','export default function Layout({children}:{children:React.ReactNode}){return <html><body>{children}</body></html>}');
+          JS
       - name: Production build with disposable database
         run: pnpm run build
       - name: Save production build for isolated HTTP audit
