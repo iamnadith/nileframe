@@ -11,6 +11,7 @@
 !workers/backend-orchestrator/src/supabase-table-security.mjs
 !workers/backend-orchestrator/src/index.ts
 !workers/backend-orchestrator/src/device-schema.mjs
+!workers/backend-orchestrator/src/media-identity.mjs
 !workers/backend-processor/src/
 !workers/backend-processor/src/**
 !workers/backend-processor/package.json
