@@ -26,6 +26,12 @@ jobs:
       AUTH_SECRET: isolated-ci-build-secret-without-production-access
       NEXT_PUBLIC_DOMAIN: http://localhost:3000
       NILEFRAME_GITHUB_SCHEDULER: '0'
+      DRIVE_STORAGE_BASE_URL: http://127.0.0.1:3001/files
+      NEXT_PUBLIC_DRIVE_ENABLED: '1'
+      NEXT_PUBLIC_DRIVE_STORAGE_PROJECT_ID: sample-project
+      NEXT_PUBLIC_DRIVE_STORAGE_BUCKET: sample
+      DRIVE_STORAGE_API_KEY: sample-storage-fixture-key
+      NEXT_PUBLIC_R2_ENABLED: '0'
       MEDIA_PANEL_BUILD_WORKERS: '2'
       NEXT_TELEMETRY_DISABLED: '1'
       NODE_OPTIONS: --max-old-space-size=4096
