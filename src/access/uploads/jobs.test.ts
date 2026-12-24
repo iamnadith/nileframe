@@ -121,7 +121,8 @@ it.each([false,true])('refuses deleted-upload retries and gives reuploads new id
 it('accepts a canonical conversion only with the exact original source map and rejects a substituted ID', async () => {
   const file=input(); await createJob(owner,file); await completeJob(owner,file.id,{source:[]});
   const original=await registerJob(owner,file.id);
-  const {rows:[job]}=await mockQuery('SELECT object_url FROM nileframe_desktop_uploads WHERE id=$1',[file.id]);
+  const {rows}=await mockQuery('SELECT object_url FROM nileframe_desktop_uploads WHERE id=$1',[file.id]);
+  const job=rows[0] as {object_url:string};
   const canonical='https://storage.test/canonical.mp4';
   await mockQuery('UPDATE media SET url=$2 WHERE id=$1',[original.mediaId,canonical]);
   await expect(registerJob(owner,file.id)).rejects.toMatchObject({status:409,code:'receipt_source_mismatch'});
