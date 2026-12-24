@@ -41,7 +41,11 @@ jobs:
       - name: Add isolated HTTP audit fixture
         run: |
           node --input-type=module <<'JS'
-          import {mkdir,writeFile} from 'node:fs/promises';
+          import {mkdir,writeFile,readFile} from 'node:fs/promises';
+          // This fixture alone permits loopback HTTP under a dedicated flag.
+          const access=await readFile('src/access/config.ts','utf8');
+          if(!access.includes("process.env.NODE_ENV !== 'production' &&"))throw Error('Audit origin fixture needs review');
+          await writeFile('src/access/config.ts',access.replace("process.env.NODE_ENV !== 'production' &&","process.env.NILEFRAME_AUDIT_ALLOW_LOOPBACK === '1' &&"));
           await mkdir('app/api/fixture-ready',{recursive:true});
           await writeFile('app/api/fixture-ready/route.ts', `import {ensureAuthTables} from '@/auth/users';
           import {syncAccessMembership} from '@/access/sync';
