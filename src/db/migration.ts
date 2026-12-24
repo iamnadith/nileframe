@@ -1,4 +1,5 @@
 import { query, sql } from '@/platforms/postgres';
+import { installMediaIdentitySql } from '../../workers/backend-orchestrator/src/media-identity.mjs';
 
 interface Migration {
   label: string
@@ -45,7 +46,7 @@ export const MIGRATIONS: Migration[] = [{
         ALTER TABLE album_media RENAME COLUMN photo_id TO media_id;
       END IF;
     END $$;
-  `),
+  `).then(() => query(installMediaIdentitySql)),
 }, {
   label: '01: AI Text Generation',
   fields: ['caption', 'semantic_description'],

@@ -42,10 +42,13 @@ jest.mock('./storage', () => ({
 }));
 jest.mock('@/media/query', () => ({
   insertMediaWithSql: async (media: Record<string, unknown>) => {
+    // This fixture isolates upload jobs; real allocator/concurrency coverage is
+    // tools/audit-media-identities.mjs against disposable PostgreSQL.
+    const created: Record<string, unknown> & { id: string } = { ...media, id: randomUUID().replaceAll('-', '').slice(0, 12) };
     await mockQuery(`INSERT INTO media(id,url,media_type,title,tags,hidden,caption,semantic_description,categories,studio,performers,content_type,exclude_from_feeds,poster_url,preview_url,transcode_status,custom_groups,reference_code)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-    ['id','url','mediaType','title','tags','hidden','caption','semanticDescription','categories','studio','performers','contentType','excludeFromFeeds','posterUrl','previewUrl','transcodeStatus','customGroups','referenceCode'].map(key => key === 'customGroups' ? JSON.stringify(media[key] ?? {}) : media[key] ?? null));
-    return media.id;
+    ['id','url','mediaType','title','tags','hidden','caption','semanticDescription','categories','studio','performers','contentType','excludeFromFeeds','posterUrl','previewUrl','transcodeStatus','customGroups','referenceCode'].map(key => key === 'customGroups' ? JSON.stringify(created[key] ?? {}) : created[key] ?? null));
+    return created.id;
   },
 }));
 
@@ -100,6 +103,34 @@ it('retains edits on either side of registration without overwriting processor s
   await mockQuery('UPDATE media SET transcode_status=\'ready\',poster_url=\'https://storage.test/generated.jpg\',preview_url=\'https://storage.test/generated.mp4\'');
   await updateJobDetails(owner,file.id,{revision:1,details:details('Second edit')});
   expect((await mockQuery('SELECT title,transcode_status,url,poster_url,preview_url FROM media')).rows[0]).toMatchObject({title:'Second edit',transcode_status:'ready',poster_url:'https://storage.test/generated.jpg',preview_url:'https://storage.test/generated.mp4'});
+});
+
+it.each([false,true])('refuses deleted-upload retries and gives reuploads new identities with unique names=%s', async unique => {
+  mockUniqueNames = unique;
+  const first=input(); await createJob(owner,first); await completeJob(owner,first.id,{source:[]});
+  const original=await registerJob(owner,first.id);
+  await mockQuery('DELETE FROM media WHERE id=$1',[original.mediaId]);
+  await expect(registerJob(owner,first.id)).rejects.toMatchObject({status:410,code:'media_removed'});
+  expect((await readJob(owner,first.id)).mediaId).toBe(original.mediaId);
+  const next=input(); await createJob(owner,next); await completeJob(owner,next.id,{source:[]});
+  const reupload=await registerJob(owner,next.id);
+  expect(reupload.mediaId).not.toBe(original.mediaId);
+  expect(await registerJob(owner,next.id)).toEqual(reupload);
+});
+
+it('accepts a canonical conversion only with the exact original source map and rejects a substituted ID', async () => {
+  const file=input(); await createJob(owner,file); await completeJob(owner,file.id,{source:[]});
+  const original=await registerJob(owner,file.id);
+  const {rows}=await mockQuery('SELECT object_url FROM nileframe_desktop_uploads WHERE id=$1',[file.id]);
+  const job=rows[0] as {object_url:string};
+  const canonical='https://storage.test/canonical.mp4';
+  await mockQuery('UPDATE media SET url=$2 WHERE id=$1',[original.mediaId,canonical]);
+  await expect(registerJob(owner,file.id)).rejects.toMatchObject({status:409,code:'receipt_source_mismatch'});
+  await mockDb.exec('CREATE TABLE IF NOT EXISTS registered_upload_file_map(media_id text PRIMARY KEY,source_url text,stored_url text)');
+  await mockQuery('INSERT INTO registered_upload_file_map VALUES($1,$2,$3)',[original.mediaId,'https://storage.test/other.mp4',canonical]);
+  await expect(registerJob(owner,file.id)).rejects.toMatchObject({code:'receipt_source_mismatch'});
+  await mockQuery('UPDATE registered_upload_file_map SET source_url=$2 WHERE media_id=$1',[original.mediaId,job.object_url]);
+  expect(await registerJob(owner,file.id)).toEqual(original);
 });
 
 it('rejects stale edits, permits identical network retries, then seals the draft before normal editing', async () => {

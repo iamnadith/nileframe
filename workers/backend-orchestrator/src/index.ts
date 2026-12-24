@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch';
 import { Client } from 'pg';
 import { installSupabaseTableSecuritySql } from './supabase-table-security.mjs';
 import { processorDeviceSchema } from './device-schema.mjs';
+import { installMediaIdentitySql, registrationDestinationSchema } from './media-identity.mjs';
 
 type ScheduledController = {
   cron: string
@@ -54,6 +55,7 @@ type RegistrationStatusRow = {
   original_file_name?: string | null
   title?: string | null
   media_id?: string | null
+  destination_id?: string | null
   extension?: string | null
   error_message?: string | null
   attempt_count?: number | null
@@ -67,7 +69,7 @@ type RegistrationStatusRow = {
   was_stale_retry?: boolean
   was_pending_check?: boolean
   was_pending_cycle_exhausted?: boolean
-  had_media_id?: boolean
+  had_destination_id?: boolean
 };
 
 type UploadRegistrationHintRow = {
@@ -1336,6 +1338,7 @@ const describePostgresQuery = (text: string) => text
   .slice(0, 240);
 
 let tableSecurityCheckedFor: string | undefined;
+let mediaIdentityCheckedFor: string | undefined;
 
 const pgSqlForEnv = (env: Env): SqlQuery => {
   const sql = async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -1375,6 +1378,10 @@ const pgSqlForEnv = (env: Env): SqlQuery => {
             /^\s*CREATE TABLE\b/i.test(text) && isSupabasePostgresUrl(env.POSTGRES_URL)) {
           await client.query(installSupabaseTableSecuritySql);
           tableSecurityCheckedFor = env.POSTGRES_URL;
+        }
+        if (mediaIdentityCheckedFor !== env.POSTGRES_URL && /\bINSERT INTO media\s*\(/i.test(text)) {
+          await client.query(installMediaIdentitySql);
+          mediaIdentityCheckedFor = env.POSTGRES_URL;
         }
         const queryConfig = {
           text,
@@ -1469,6 +1476,7 @@ const logBackendActivity = async (
     const status = activity.status || 'info';
     const keepPhaseMarker = activity.event === 'registration_claimed' ||
       activity.event === 'registration_id_allocated' ||
+      activity.event === 'registration_destination_allocated' ||
       activity.event === 'registration_commit_started';
     if (status === 'info' && !keepPhaseMarker) {
       return;
@@ -1937,7 +1945,7 @@ export const deletionKeyMatchesPrefix = (key: string, prefix: string) => {
 const deletionPrefixForKey = (key: string) => key.replace(/\.[^/.]+$/, '');
 
 export const buildDeletionPrefixes = (
-  mediaId: string,
+  _mediaId: string,
   queuedPrefixes: string[],
   explicitKeys: string[],
 ) => {
@@ -1945,19 +1953,19 @@ export const buildDeletionPrefixes = (
   const explicitNestedBases = new Set(explicitPrefixes
     .filter(prefix => prefix.includes('/'))
     .map(prefix => getFileParts(prefix).fileNameBase));
-  return Array.from(new Set([
-    mediaId,
+  const prefixes = Array.from(new Set([
     ...explicitPrefixes,
     ...queuedPrefixes,
   ].filter(prefix => {
     if (!prefix) { return false; }
     if (prefix.includes('/')) { return true; }
-    if (prefix === mediaId) { return true; }
-    if (prefix !== mediaId && prefix.startsWith(`${mediaId}-`)) {
-      return false;
-    }
     return !explicitNestedBases.has(prefix);
   })));
+  // Public IDs are independent of filenames. Only recorded keys/prefixes
+  // authorize storage cleanup; never scan a guessed filename from a media ID.
+  return prefixes.filter(prefix => !prefixes.some(parent =>
+    prefix !== parent && prefix.startsWith(`${parent}-`) &&
+    prefix.slice(0,prefix.lastIndexOf('/')+1) === parent.slice(0,parent.lastIndexOf('/')+1)));
 };
 
 const listObjectsForPrefix = async (env: Env, prefix: string) => {
@@ -2471,17 +2479,6 @@ const getMediaRows = async (env: Env) => {
   `) as unknown as MediaRow[];
 };
 
-const getMediaRowsByIds = async (env: Env, ids: string[]) => {
-  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
-  if (uniqueIds.length === 0) { return [] as MediaRow[]; }
-  const sql = sqlForEnv(env);
-  return (await sql`
-    SELECT id, url, extension, poster_url, preview_url, transcode_status
-    FROM media
-    WHERE id = ANY(${uniqueIds})
-  `) as unknown as MediaRow[];
-};
-
 const getMediaRowsByUrls = async (env: Env, urls: string[]) => {
   const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
   if (uniqueUrls.length === 0) { return [] as MediaRow[]; }
@@ -2653,7 +2650,7 @@ const getExpectedRegistrationUrlForStatusRow = async (
   // A detected row has not allocated an ID and cannot have an in-flight
   // generated destination. Avoid hashing every detected backlog item on each
   // scan; only rows that already carry an ID need destination protection.
-  const mediaId = trimToUndefined(row.media_id);
+  const mediaId = trimToUndefined(row.destination_id) || trimToUndefined(row.media_id);
   if (!mediaId) { return undefined; }
   const baseUrl = trimToUndefined(row.source_url) || trimToUndefined(row.url);
   if (!baseUrl) { return undefined; }
@@ -2953,7 +2950,7 @@ const clearTrackedRegistration = async (
 };
 
 let registrationStatusTableReady: Promise<void> | undefined;
-const ensureRegistrationStatusTable = async (env: Env) => {
+export const ensureRegistrationStatusTable = async (env: Env) => {
   // Scheduled cron invocations must not spend their tiny CPU budget on DDL.
   // The panel's processing schema setup creates and migrates this table before
   // the worker runs; manual/API paths retain the idempotent safety net.
@@ -2993,6 +2990,10 @@ const ensureRegistrationStatusTable = async (env: Env) => {
         ADD COLUMN IF NOT EXISTS copy_started_at TIMESTAMP WITH TIME ZONE,
         ADD COLUMN IF NOT EXISTS next_copy_check_at TIMESTAMP WITH TIME ZONE
       `;
+      await sqlForEnv(env)([installMediaIdentitySql] as unknown as TemplateStringsArray);
+      // The adapter deliberately accepts tagged statements, not sql.transaction.
+      // Run the shared schema as one raw statement through its tagged compiler.
+      await sqlForEnv(env)([registrationDestinationSchema] as unknown as TemplateStringsArray);
     })();
   }
   try {
@@ -3191,6 +3192,7 @@ const getRegistrationStatusRows = async (env: Env, limit?: number) => {
         original_file_name,
         title,
         media_id,
+        destination_id,
         extension,
         error_message,
         attempt_count,
@@ -3259,6 +3261,7 @@ const getRegistrationStatusRows = async (env: Env, limit?: number) => {
       original_file_name,
       title,
         media_id,
+        destination_id,
         extension,
         error_message,
         attempt_count,
@@ -3276,7 +3279,7 @@ const getRegistrationStatusRows = async (env: Env, limit?: number) => {
 // transaction-scoped advisory lock and enforces the configured global active
 // registration limit. Without that fence, a batch size of 1 still allowed one
 // new claim every minute and accumulated unbounded `registering` rows.
-const claimRegistrationQueueRow = async (
+export const claimRegistrationQueueRow = async (
   env: Env,
   activeRegistrationLimit = 1,
 ) => {
@@ -3329,7 +3332,7 @@ const claimRegistrationQueueRow = async (
     ), candidate AS MATERIALIZED (
       SELECT
         candidate_row.url,
-        candidate_row.media_id IS NOT NULL AS had_media_id,
+        COALESCE(candidate_row.destination_id,candidate_row.media_id) IS NOT NULL AS had_destination_id,
         (
           candidate_row.status='registering'
           AND NOT (
@@ -3473,41 +3476,41 @@ const claimRegistrationQueueRow = async (
     ), allocated AS MATERIALIZED (
       SELECT
         candidate.*,
-        COALESCE(status_row.media_id, generated.media_id) AS allocated_media_id
+        COALESCE(status_row.destination_id, status_row.media_id, generated.destination_id) AS allocated_destination_id
       FROM candidate
       JOIN worker_registration_status status_row
         ON status_row.url=candidate.url
       LEFT JOIN LATERAL (
-        SELECT generated_id.media_id
+        SELECT generated_id.destination_id
         FROM (
           SELECT LPAD(
             FLOOR(random() * 1000000000000)::bigint::text,
             12,
             '0'
-          ) AS media_id
+          ) AS destination_id
           FROM generate_series(1, 100)
         ) generated_id
-        WHERE status_row.media_id IS NULL
+        WHERE status_row.destination_id IS NULL AND status_row.media_id IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM media existing_media
-            WHERE existing_media.id=generated_id.media_id
+            WHERE existing_media.id=generated_id.destination_id
           )
           AND NOT EXISTS (
             SELECT 1 FROM worker_registration_status existing_status
-            WHERE existing_status.media_id=generated_id.media_id
+            WHERE COALESCE(existing_status.destination_id,existing_status.media_id)=generated_id.destination_id
               AND existing_status.url<>status_row.url
           )
         LIMIT 1
       ) generated ON true
-      WHERE status_row.media_id IS NOT NULL OR generated.media_id IS NOT NULL
+      WHERE status_row.destination_id IS NOT NULL OR status_row.media_id IS NOT NULL OR generated.destination_id IS NOT NULL
     ), claimed AS (
       UPDATE worker_registration_status AS status_row
       SET
         status='registering',
-        -- Claim and identity allocation are one transaction. A Worker may be
+        -- Claim and copy destination allocation are one transaction. A Worker may be
         -- terminated immediately after this statement and the next invocation
         -- still has the exact destination identity needed to resume safely.
-        media_id=allocated.allocated_media_id,
+        destination_id=allocated.allocated_destination_id,
         updated_at=now(),
         error_message=NULL,
         -- A legacy/retryable terminal marker gets one fresh bounded recovery
@@ -3546,6 +3549,7 @@ const claimRegistrationQueueRow = async (
         status_row.original_file_name,
         status_row.title,
         status_row.media_id,
+        status_row.destination_id,
         status_row.extension,
         status_row.error_message,
         status_row.attempt_count,
@@ -3560,7 +3564,7 @@ const claimRegistrationQueueRow = async (
       allocated.was_stale_retry,
       allocated.was_pending_check,
       allocated.was_pending_cycle_exhausted,
-      allocated.had_media_id,
+      allocated.had_destination_id,
       claimed.file_name,
       claimed.uploaded_at,
       claimed.status,
@@ -3568,6 +3572,7 @@ const claimRegistrationQueueRow = async (
       claimed.original_file_name,
       claimed.title,
       claimed.media_id,
+      claimed.destination_id,
       claimed.extension,
       claimed.error_message,
       claimed.attempt_count,
@@ -3602,7 +3607,7 @@ const getRegistrationStatusRowsByUrls = async (env: Env, urls: string[]) => {
   return (await sql`
     SELECT
       url, file_name, uploaded_at, status, source_url, original_file_name,
-      title, media_id, extension, error_message, updated_at,
+      title, media_id, destination_id, extension, error_message, updated_at,
       attempt_count, expected_size, copy_check_count, copy_started_at,
       next_copy_check_at
     FROM worker_registration_status
@@ -3657,6 +3662,7 @@ type RegistrationStatusWrite = {
   originalFileName?: string
   title?: string
   mediaId?: string
+  destinationId?: string
   extension?: string
   errorMessage?: string
   expectedSize?: number
@@ -3690,6 +3696,7 @@ const upsertRegistrationStatusBatch = async (
         original_file_name=COALESCE(${row.originalFileName ?? null}, original_file_name),
         title=COALESCE(${row.title ?? null}, title),
         media_id=COALESCE(${row.mediaId ?? null}, media_id),
+        destination_id=COALESCE(${row.destinationId ?? null}, destination_id),
         extension=COALESCE(${row.extension ?? null}, extension),
         error_message=${row.errorMessage ?? null},
         expected_size=COALESCE(${row.expectedSize ?? null}, expected_size),
@@ -3710,6 +3717,7 @@ const upsertRegistrationStatusBatch = async (
     originalFileName,
     title,
     mediaId,
+    destinationId,
     extension,
     errorMessage,
     expectedSize,
@@ -3725,6 +3733,7 @@ const upsertRegistrationStatusBatch = async (
     original_file_name: originalFileName ?? null,
     title: title ?? null,
     media_id: mediaId ?? null,
+    destination_id: destinationId ?? null,
     extension: extension ?? null,
     error_message: errorMessage ?? null,
     expected_size: expectedSize ?? null,
@@ -3745,6 +3754,7 @@ const upsertRegistrationStatusBatch = async (
         original_file_name TEXT,
         title TEXT,
         media_id TEXT,
+        destination_id TEXT,
         extension TEXT,
         error_message TEXT,
         expected_size BIGINT,
@@ -3762,6 +3772,7 @@ const upsertRegistrationStatusBatch = async (
       original_file_name,
       title,
       media_id,
+      destination_id,
       extension,
       error_message,
       expected_size,
@@ -3778,6 +3789,7 @@ const upsertRegistrationStatusBatch = async (
       original_file_name,
       title,
       media_id,
+      destination_id,
       extension,
       error_message,
       expected_size,
@@ -3792,6 +3804,7 @@ const upsertRegistrationStatusBatch = async (
       original_file_name=COALESCE(EXCLUDED.original_file_name, worker_registration_status.original_file_name),
       title=COALESCE(EXCLUDED.title, worker_registration_status.title),
       media_id=COALESCE(EXCLUDED.media_id, worker_registration_status.media_id),
+      destination_id=COALESCE(EXCLUDED.destination_id, worker_registration_status.destination_id),
       extension=COALESCE(EXCLUDED.extension, worker_registration_status.extension),
       expected_size=COALESCE(EXCLUDED.expected_size, worker_registration_status.expected_size),
       copy_check_count=COALESCE(EXCLUDED.copy_check_count, worker_registration_status.copy_check_count),
@@ -3877,6 +3890,7 @@ const replaceRegistrationStatusUrl = async (
       original_file_name,
       title,
       media_id,
+      destination_id,
       extension,
       error_message,
       attempt_count
@@ -3890,6 +3904,7 @@ const replaceRegistrationStatusUrl = async (
       original_file_name,
       title,
       media_id,
+      destination_id,
       extension,
       NULL,
       COALESCE(attempt_count, 0)
@@ -3903,6 +3918,7 @@ const replaceRegistrationStatusUrl = async (
       original_file_name=COALESCE(EXCLUDED.original_file_name, worker_registration_status.original_file_name),
       title=COALESCE(EXCLUDED.title, worker_registration_status.title),
       media_id=COALESCE(EXCLUDED.media_id, worker_registration_status.media_id),
+      destination_id=COALESCE(EXCLUDED.destination_id, worker_registration_status.destination_id),
       extension=COALESCE(EXCLUDED.extension, worker_registration_status.extension),
       attempt_count=GREATEST(
         COALESCE(EXCLUDED.attempt_count, 0),
@@ -4664,102 +4680,12 @@ const compareAndSetRegistrationScanCursor = async (
   }
 };
 
-const upsertMediaRow = async (
+// A storage destination token is never a public media ID. The database assigns
+// the ID only when media and its original-source map commit atomically.
+export const commitRegisteredMedia = async (
   env: Env,
-  {
-    id,
-    url,
-    extension,
-    mediaType,
-    title,
-    transcodeStatus,
-    transcodeError,
-    aspectRatio,
-    takenAt,
-    takenAtNaive,
-  }: {
-    id: string
-    url: string
-    extension: string
-    mediaType: 'photo' | 'video'
-    title?: string
-    transcodeStatus?: string
-    transcodeError?: string
-    aspectRatio?: number
-    takenAt: string
-    takenAtNaive: string
-  },
-) => {
-  const sql = sqlForEnv(env);
-  await sql`DELETE FROM media WHERE url=${url} AND id<>${id}`;
-  await sql`
-    INSERT INTO media (
-      id,
-      url,
-      extension,
-      media_type,
-      title,
-      tags,
-      transcode_status,
-      transcode_error,
-      aspect_ratio,
-      exclude_from_feeds,
-      hidden,
-      taken_at,
-      taken_at_naive
-    ) VALUES (
-      ${id},
-      ${url},
-      ${extension},
-      ${mediaType},
-      ${title},
-      ${[]},
-      ${transcodeStatus ?? null},
-      ${transcodeError ?? null},
-      ${aspectRatio ?? (mediaType === 'video' ? 16 / 9 : 1.5)},
-      ${false},
-      ${false},
-      ${takenAt},
-      ${takenAtNaive}
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      url=EXCLUDED.url,
-      extension=EXCLUDED.extension,
-      media_type=EXCLUDED.media_type,
-      title=CASE
-        WHEN NULLIF(media.title, '') IS NOT NULL
-          AND media.title !~ '^[0-9]{12}(?:[-_].*)?$'
-          THEN media.title
-        ELSE EXCLUDED.title
-      END,
-      transcode_status=EXCLUDED.transcode_status,
-      transcode_error=EXCLUDED.transcode_error,
-      aspect_ratio=EXCLUDED.aspect_ratio,
-      updated_at=now()
-  `;
-};
-
-// The map and media row are the same registration commit. Keep them in one
-// SQL statement so a dropped connection cannot leave a map-only orphan that
-// later looks safe to clean up.
-const commitRegisteredMedia = async (
-  env: Env,
-  {
-    id,
-    url,
-    extension,
-    mediaType,
-    title,
-    transcodeStatus,
-    transcodeError,
-    aspectRatio,
-    takenAt,
-    takenAtNaive,
-    originalFileName,
-    storedFileName,
-    sourceUrl,
-  }: {
-    id: string
+  input: {
+    id?: string
     url: string
     extension: string
     mediaType: 'video' | 'photo'
@@ -4776,101 +4702,52 @@ const commitRegisteredMedia = async (
 ) => {
   await ensureRegisteredUploadFileMapTable(env);
   const sql = sqlForEnv(env);
-  await sql`
-    WITH map_upsert AS (
+  const rows = await sql`
+    WITH bound_existing AS MATERIALIZED (
+      SELECT m.id FROM media m JOIN registered_upload_file_map f
+        ON f.media_id=m.id AND f.stored_url=m.url
+      WHERE f.source_url=${input.sourceUrl}
+      ORDER BY m.created_at ASC,m.id ASC LIMIT 1 FOR KEY SHARE OF m
+    ), media_upsert AS (
+      INSERT INTO media (
+        id,url,extension,media_type,title,tags,transcode_status,transcode_error,
+        aspect_ratio,exclude_from_feeds,hidden,taken_at,taken_at_naive
+      ) SELECT
+        NULL,${input.url},${input.extension},${input.mediaType},${input.title ?? null},${[]},
+        ${input.transcodeStatus ?? null},${input.transcodeError ?? null},
+        ${input.aspectRatio ?? (input.mediaType === 'video' ? 16 / 9 : 1.5)},false,false,
+        ${input.takenAt},${input.takenAtNaive}
+      WHERE NOT EXISTS (SELECT FROM bound_existing)
+      ON CONFLICT (url) DO UPDATE SET updated_at=media.updated_at
+      RETURNING id
+    ), map_upsert AS (
       INSERT INTO registered_upload_file_map (
-        media_id,
-        original_file_name,
-        stored_file_name,
-        stored_url,
-        source_url
-      ) VALUES (
-        ${id},
-        ${originalFileName},
-        ${storedFileName},
-        ${url},
-        ${sourceUrl}
-      )
+        media_id,original_file_name,stored_file_name,stored_url,source_url
+      ) SELECT id,${input.originalFileName},${input.storedFileName},${input.url},${input.sourceUrl}
+      FROM media_upsert
       ON CONFLICT (media_id) DO UPDATE SET
         original_file_name=EXCLUDED.original_file_name,
         stored_file_name=EXCLUDED.stored_file_name,
         stored_url=EXCLUDED.stored_url,
         source_url=CASE
-          WHEN registered_upload_file_map.source_url<>
-            registered_upload_file_map.stored_url
+          WHEN registered_upload_file_map.source_url<>registered_upload_file_map.stored_url
             THEN registered_upload_file_map.source_url
-          ELSE EXCLUDED.source_url
-        END,
+          ELSE EXCLUDED.source_url END,
         updated_at=now()
       RETURNING media_id
-    ),
-    media_upsert AS (
-      INSERT INTO media (
-        id,
-        url,
-        extension,
-        media_type,
-        title,
-        tags,
-        transcode_status,
-        transcode_error,
-        aspect_ratio,
-        exclude_from_feeds,
-        hidden,
-        taken_at,
-        taken_at_naive
-      )
-      SELECT
-        ${id},
-        ${url},
-        ${extension},
-        ${mediaType},
-        ${title ?? null},
-        ${[]},
-        ${transcodeStatus ?? null},
-        ${transcodeError ?? null},
-        ${aspectRatio ?? (mediaType === 'video' ? 16 / 9 : 1.5)},
-        ${false},
-        ${false},
-        ${takenAt},
-        ${takenAtNaive}
-      FROM map_upsert
-      ON CONFLICT (id) DO UPDATE SET
-        url=EXCLUDED.url,
-        extension=EXCLUDED.extension,
-        media_type=EXCLUDED.media_type,
-        title=CASE
-          WHEN NULLIF(media.title, '') IS NOT NULL
-            AND media.title !~ '^[0-9]{12}(?:[-_].*)?$'
-            THEN media.title
-          ELSE EXCLUDED.title
-        END,
-        transcode_status=EXCLUDED.transcode_status,
-        transcode_error=EXCLUDED.transcode_error,
-        aspect_ratio=EXCLUDED.aspect_ratio,
-        updated_at=now()
-      RETURNING id
-    )
-    SELECT id FROM media_upsert
-  `;
-  // URL cleanup is deliberately after the atomic commit. If this maintenance
-  // query fails, the committed source remains protected and can be retried.
-  await sql`DELETE FROM media WHERE url=${url} AND id<>${id}`.catch(error => {
-    console.warn('Duplicate media URL cleanup deferred after safe commit', {
-      mediaId: id,
-      url,
-      error,
-    });
-  });
+    ) SELECT id FROM bound_existing UNION ALL SELECT media_id AS id FROM map_upsert
+  ` as unknown as Array<{ id: string }>;
+  if (!rows[0]?.id) throw new Error('Media registration did not return its database identity');
+  return rows[0].id;
 };
 
 // A Drive copy can finish after the Worker-side request deadline. When the
-// durable queue row already contains its media ID and the generated object is
+// durable queue row already contains its copy destination and the generated object is
 // now present at the exact source size, promote that copy immediately instead
 // of sending another copy request through the Drive API. This is deliberately
 // a narrow recovery path for a tracked row; untracked objects still use the
 // normal FIFO registration flow and collision checks.
-const recoverTrackedRegistrationDestination = async (
+export const recoverTrackedRegistrationDestination = async (
   env: Env,
   row: RegistrationStatusRow,
   {
@@ -4881,14 +4758,15 @@ const recoverTrackedRegistrationDestination = async (
     observe?: (operation: Promise<unknown>) => void
   } = {},
 ) => {
-  const mediaId = trimToUndefined(row.media_id);
+  const destinationId = trimToUndefined(row.destination_id) || trimToUndefined(row.media_id);
+  let mediaId: string;
   const sourceUrl = trimToUndefined(row.source_url) || trimToUndefined(row.url);
   const sourceKey = sourceUrl ? keyFromStorageUrl(env, sourceUrl) : '';
   const extension = trimToUndefined(row.extension) ||
     (sourceKey ? getFileParts(sourceKey).extension : '');
-  if (!mediaId || !sourceUrl || !sourceKey || !extension) { return false; }
+  if (!destinationId || !sourceUrl || !sourceKey || !extension) { return false; }
 
-  const registrationKey = buildRegistrationKey(env, sourceKey, mediaId, extension);
+  const registrationKey = buildRegistrationKey(env, sourceKey, destinationId, extension);
   if (registrationKey === sourceKey) { return false; }
   const recordedSourceSize = numericSize(row.expected_size);
   const sourceSize = await storageObjectSize(
@@ -4921,8 +4799,7 @@ const recoverTrackedRegistrationDestination = async (
   const storedFileName = getFileParts(registrationUrl).fileName;
 
   try {
-    await commitRegisteredMedia(env, {
-      id: mediaId,
+    mediaId = await commitRegisteredMedia(env, {
       url: registrationUrl,
       extension,
       mediaType,
@@ -4940,7 +4817,7 @@ const recoverTrackedRegistrationDestination = async (
     });
   } catch (error) {
     console.warn('Ready tracked registration destination could not be committed', {
-      mediaId,
+      destinationId,
       sourceUrl,
       registrationUrl,
       error,
@@ -5011,6 +4888,7 @@ const deferRegistrationCopyCheck = async (
     originalFileName,
     title,
     mediaId,
+    destinationId,
     extension,
     previousCheckCount = 0,
     copyStartedAt,
@@ -5023,6 +4901,7 @@ const deferRegistrationCopyCheck = async (
     originalFileName?: string
     title?: string
     mediaId?: string
+    destinationId?: string
     extension?: string
     previousCheckCount?: number
     copyStartedAt?: string | Date | null
@@ -5044,6 +4923,7 @@ const deferRegistrationCopyCheck = async (
     originalFileName,
     title,
     mediaId,
+    destinationId,
     extension,
     expectedSize: sourceSize,
     copyCheckCount: checkCount,
@@ -5198,7 +5078,7 @@ const scanAndRegisterWithLease = async (
       mediaId: claimedRegistrationRow.media_id,
     }));
   }
-  if (claimedRegistrationRow?.media_id && claimedRegistrationRow.had_media_id) {
+  if ((claimedRegistrationRow?.destination_id || claimedRegistrationRow?.media_id) && claimedRegistrationRow.had_destination_id) {
     const recovered = await recoverTrackedRegistrationDestination(
       env,
       claimedRegistrationRow,
@@ -5249,6 +5129,7 @@ const scanAndRegisterWithLease = async (
         claimedRegistrationRow.file_name || undefined,
       title: claimedRegistrationRow.title || undefined,
       mediaId: claimedRegistrationRow.media_id || undefined,
+      destinationId: claimedRegistrationRow.destination_id || claimedRegistrationRow.media_id || undefined,
       extension: claimedRegistrationRow.extension || undefined,
       previousCheckCount: Number(claimedRegistrationRow.copy_check_count ?? 0),
       copyStartedAt: claimedRegistrationRow.copy_started_at,
@@ -5340,27 +5221,8 @@ const scanAndRegisterWithLease = async (
       : isScheduledRegistration
         ? await getRegistrationStatusRowsByUrls(env, listedObjectUrls)
         : await getRegistrationStatusRows(env);
-    const queueCandidateIds = hasScheduledQueue
-      ? await Promise.all(registrationRows.map(async row => {
-        const existingId = trimToUndefined(row.media_id);
-        if (existingId) { return existingId; }
-        const sourceUrl = trimToUndefined(row.source_url) || trimToUndefined(row.url);
-        const sourceKey = sourceUrl ? keyFromStorageUrl(env, sourceUrl) : '';
-        return sourceKey
-          ? mediaIdForObject(env, sourceKey, parseDateValue(row.uploaded_at))
-          : undefined;
-      }))
-      : [];
-    // Keep collision protection for scheduled work without loading the whole
-    // media table. A targeted ID lookup preserves the existing idempotency
-    // behavior while keeping the query bounded by the queue slice.
     const rows = hasScheduledQueue
-      ? claimedRegistrationRow?.had_media_id
-        ? await getMediaRowsByIds(
-          env,
-          queueCandidateIds.filter((id): id is string => Boolean(id)),
-        )
-        : []
+      ? await getMediaRowsByUrls(env, listedObjectUrls)
       : isScheduledRegistration
         ? await getMediaRowsByUrls(env, listedObjectUrls)
         : await getMediaRows(env);
@@ -5416,7 +5278,7 @@ const scanAndRegisterWithLease = async (
     );
     const protectedRegistrationDestinationUrls = new Set<string>();
     if (!hasScheduledQueue) await Promise.all(registrationRows.map(async row => {
-      if (!trimToUndefined(row.media_id)) { return; }
+      if (!trimToUndefined(row.destination_id) && !trimToUndefined(row.media_id)) { return; }
       const sourceUrl = trimToUndefined(row.source_url) || trimToUndefined(row.url);
       if (!sourceUrl) { return; }
       const sourceKey = keyFromStorageUrl(env, sourceUrl);
@@ -5708,7 +5570,8 @@ const scanAndRegisterWithLease = async (
         originalFileName,
         fallbackFileName: sourceFileName,
       });
-      let mediaId = trimToUndefined(existingRegistration?.media_id);
+      let mediaId: string | undefined;
+      let destinationId = trimToUndefined(existingRegistration?.destination_id) || trimToUndefined(existingRegistration?.media_id);
       let registrationCommitted = false;
       let registrationPhase: 'allocating' | 'preparing' | 'committing' =
         'allocating';
@@ -5732,7 +5595,7 @@ const scanAndRegisterWithLease = async (
           // in-memory value aligned without issuing another write.
           registrationAttemptNumber = 1;
         }
-        mediaId = mediaId || await findAvailableMediaId(
+        destinationId = destinationId || await findAvailableMediaId(
           attempt => mediaIdForObject(
             env,
             object.key,
@@ -5744,10 +5607,10 @@ const scanAndRegisterWithLease = async (
         const registrationKey = buildRegistrationKey(
           env,
           object.key,
-          mediaId,
+          destinationId,
           extension,
         );
-        // Persist the deterministic ID before the first Drive request. If a
+        // Persist the copy destination token before the first Drive request. If a
         // Free-plan invocation is reclaimed during a HEAD/copy, the next
         // claim can resume the exact destination instead of rotating an
         // opaque `registering` row with a null ID.
@@ -5762,11 +5625,12 @@ const scanAndRegisterWithLease = async (
             title: registrationTitle,
             extension,
             mediaId,
+            destinationId,
           });
         }
         console.log(JSON.stringify({
           category: 'registration',
-          event: 'registration_id_allocated',
+          event: 'registration_destination_allocated',
           status: 'info',
           mediaId,
         }));
@@ -5792,13 +5656,14 @@ const scanAndRegisterWithLease = async (
           title: registrationTitle,
           extension,
           mediaId,
+          destinationId,
           expectedSize: sourceSize,
           copyCheckCount: 0,
           copyStartedAt: new Date().toISOString(),
           nextCopyCheckAt: undefined,
         });
         const targetRegistrationUrl = urlForKey(env, registrationKey);
-        const existingMediaForId = rows.find(row => row.id === mediaId);
+        const existingMediaForId = rows.find(row => row.url === targetRegistrationUrl);
         const targetRecordedAsRegistered =
           registrationKey !== object.key &&
           (
@@ -5809,8 +5674,8 @@ const scanAndRegisterWithLease = async (
           shouldVerifyExistingRegistrationDestination({
             sourceKey: object.key,
             destinationKey: registrationKey,
-            mediaId,
-            trackedMediaId: trimToUndefined(existingRegistration?.media_id),
+            mediaId: destinationId,
+            trackedMediaId: trimToUndefined(existingRegistration?.destination_id) || trimToUndefined(existingRegistration?.media_id),
             targetRecordedAsRegistered,
           });
         const listedTarget = objectsByKey.get(registrationKey);
@@ -5900,12 +5765,11 @@ const scanAndRegisterWithLease = async (
           commitRegistration: async () => {
             registrationPhase = 'committing';
             assertLease?.();
-            if (!mediaId) throw new Error('Registration is missing its reserved media ID');
+            if (!destinationId) throw new Error('Registration is missing its copy destination');
             if (shouldUpsertMediaRow) {
               const mediaType = VIDEO_EXTENSIONS.has(extension) ? 'video' : 'photo';
               const uploadedAt = object.uploaded?.toISOString() || new Date().toISOString();
-              await commitRegisteredMedia(env, {
-                id: mediaId,
+              mediaId = await commitRegisteredMedia(env, {
                 url: registrationUrl,
                 extension,
                 mediaType,
@@ -5922,6 +5786,7 @@ const scanAndRegisterWithLease = async (
                 sourceUrl,
               });
             } else {
+              mediaId = existingMediaForId!.id;
               await upsertRegisteredUploadFileMap(env, {
                 mediaId,
                 originalFileName: originalFileName ?? getFileParts(object.key).fileName,
@@ -5963,6 +5828,7 @@ const scanAndRegisterWithLease = async (
             });
           },
         });
+        if (!mediaId) throw new Error('Registration did not return a media ID');
         const trackingUrls = [
           registrationUrl,
           sourceUrl,
@@ -6097,6 +5963,7 @@ const scanAndRegisterWithLease = async (
             originalFileName,
             title: registrationTitle,
             mediaId,
+            destinationId,
             extension,
             previousCheckCount: Number(
               existingRegistration?.copy_check_count ??

@@ -4,6 +4,7 @@ import { query } from '@/platforms/postgres';
 import { unstable_cache } from 'next/cache';
 import { mapWithConcurrency } from '@/utility/concurrency';
 import { runtimeConfiguration } from '@/configuration/runtime';
+import { registrationDestinationSchema } from '../../../workers/backend-orchestrator/src/media-identity.mjs';
 import {
   createUploadRegistrationHintsTable,
   clearUploadRegistrationHintForUrl,
@@ -85,7 +86,7 @@ const ensureWorkerRegistrationStatusColumns = () => query(`
   ADD COLUMN IF NOT EXISTS copy_check_count INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS copy_started_at TIMESTAMP WITH TIME ZONE,
   ADD COLUMN IF NOT EXISTS next_copy_check_at TIMESTAMP WITH TIME ZONE
-`);
+`).then(() => query(registrationDestinationSchema));
 
 const ensureWorkerRegistrationStatusColumnTypes = () => query(`
   ALTER TABLE worker_registration_status
