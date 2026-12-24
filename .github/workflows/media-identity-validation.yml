@@ -63,5 +63,8 @@ jobs:
             .next/**
             !.next/cache/**
             !.next/standalone/**
+            !.next/**/*.map
+            !.next/node_modules/ffmpeg-static-*/ffmpeg
+            !.next/node_modules/ffprobe-static-*/bin/**
       - name: Worker registration regressions
         run: node --experimental-strip-types --test workers/backend-orchestrator/test/registration-safety.test.mjs
