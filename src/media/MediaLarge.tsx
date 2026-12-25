@@ -1855,6 +1855,7 @@ const MediaLargeContent = memo(function MediaLargeContent({
                     const isFullVideoElement = mode === 'full';
                     return <video
                       data-media-preview-player={!isFullVideoElement || undefined}
+                      data-web-session-player={isFullVideoElement || undefined}
                       ref={isFullVideoElement
                         ? setFullVideoElementRef
                         : setPreviewVideoElementRef}

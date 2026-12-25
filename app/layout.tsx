@@ -31,6 +31,7 @@ import SelectMediaProvider from '@/admin/select/SelectMediaProvider';
 import Script from 'next/script';
 import DeferredGlobalFeatures from '@/app/DeferredGlobalFeatures';
 import IdleSessionLogout from '@/auth/IdleSessionLogout';
+import { getSiteAccessSettings } from '@/auth/site-access';
 import { FavoriteSaveRecovery } from '@/auth/usePersonalFavorite';
 import PageResumeRecovery from '@/app/PageResumeRecovery';
 import DeferredAdminBatchEditPanel from '@/admin/select/DeferredAdminBatchEditPanel';
@@ -117,9 +118,10 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  const [groupCatalog, configuration] = await Promise.all([
+  const [groupCatalog, configuration, siteAccess] = await Promise.all([
     getGroupCatalogSafe(),
     runtimeConfiguration().catch(() => ({} as Record<string, string>)),
+    getSiteAccessSettings().catch(() => ({ siteVisibility: 'private' as const })),
   ]);
   const glassyHeader = configuration.PANEL_HEADER_GLASS_ENABLED !== '0';
   return (
@@ -156,7 +158,7 @@ export default async function RootLayout({
                           revalidatePath('/admin', 'layout');
                         }}
                       />
-                      <IdleSessionLogout />
+                      <IdleSessionLogout privateSite={siteAccess.siteVisibility === 'private'} />
                       <AdminHeaderProvider><div data-site-layout className={clsx(
                         'mx-3 mb-3',
                         'lg:mx-6 lg:mb-6',

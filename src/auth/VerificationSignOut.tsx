@@ -4,6 +4,7 @@ import { useState } from 'react';
 import ErrorNote from '@/components/ErrorNote';
 import { PATH_SIGN_IN } from '@/app/path';
 import { signOutAction } from './actions';
+import { publishWebSessionChange } from './web-session-events';
 import AuthSubmitButton from './AuthSubmitButton';
 
 export default function VerificationSignOut({ disabled }: { disabled?: boolean }) {
@@ -12,7 +13,7 @@ export default function VerificationSignOut({ disabled }: { disabled?: boolean }
     {error && <ErrorNote>{error}</ErrorNote>}
     <form action={async () => {
       setError('');
-      try { await signOutAction(); window.location.replace(PATH_SIGN_IN); }
+      try { await signOutAction(); publishWebSessionChange(); window.location.replace(PATH_SIGN_IN); }
       catch { setError('Could not sign out. Please try again.'); }
     }}>
       <AuthSubmitButton variant="link" className="w-full" disabled={disabled}>Sign out</AuthSubmitButton>

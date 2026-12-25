@@ -16,6 +16,8 @@ import { hasCapability, isUserRole } from '@/auth/permissions';
 import { signOutAction } from '@/auth/actions';
 import type { Session } from 'next-auth';
 import { createAuthStateFetcher } from '@/auth/client-session';
+import { publishWebSessionChange } from '@/auth/web-session-events';
+import { leaveExpiredWebSession } from '@/auth/web-session-document';
 import useSWR, { useSWRConfig } from 'swr';
 import {
   IS_DEVELOPMENT,
@@ -262,6 +264,12 @@ export default function AppStateProvider({
     setUserEmail(undefined);
     setUserEmailEager(undefined);
     clearAuthEmailCookie();
+    if (auth?.sessionKind === 'web') {
+      // Conceal before SWR unmounts the authenticated session watcher.
+      publishWebSessionChange();
+      leaveExpiredWebSession(window.location.href);
+      return true;
+    }
     void mutate(SWR_KEYS.GET_AUTH, null, { revalidate: false });
     void mutate(SWR_KEYS.GET_ADMIN_DATA, undefined, { revalidate: false });
     if (isPathProtected(pathname)) {
@@ -271,7 +279,7 @@ export default function AppStateProvider({
       router.refresh();
     }
     return true;
-  }, [fetchAuthState, mutate, router, pathname]);
+  }, [auth?.sessionKind, fetchAuthState, mutate, router, pathname]);
 
   const closeConfirmDialog = useCallback((result: boolean) => {
     setConfirmDialogState(current => {

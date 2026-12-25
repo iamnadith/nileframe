@@ -1,5 +1,7 @@
 'use client';
 
+import { concealWebSessionDocument } from './WebSessionShield';
+
 // Do not wait for a sign-out network request to conceal an expired authenticated
 // document. Its server record is already invalid. A late cookie-clearing
 // response could otherwise clear a subsequent sign-in in another tab.
@@ -8,6 +10,13 @@ export function leaveExpiredWebSession(destination: string) {
   const reloadCurrentEntry = destination === window.location.href;
   document.documentElement.style.visibility = 'hidden';
   document.documentElement.dataset.webSessionExpired = 'true';
+  concealWebSessionDocument();
+  // Native iPhone playback is outside the page's normal paint tree.
+  document.querySelectorAll?.<HTMLVideoElement>('video[data-web-session-player]').forEach(video => {
+    try { video.pause(); } catch {}
+    try { (video as HTMLVideoElement & { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.(); } catch {}
+  });
+  try { document.exitFullscreen?.()?.catch(() => undefined); } catch {}
   // Reload also works for hash URLs. On BFCache return, use the entry the
   // browser selected, rather than overwriting it with the old expired URL.
   const leave = () => reloadCurrentEntry

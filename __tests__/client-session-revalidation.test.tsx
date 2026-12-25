@@ -5,10 +5,15 @@ import { useAppState } from '@/app/AppState';
 import SignInOrUploadClient from '@/admin/SignInOrUploadClient';
 import type { Session } from 'next-auth';
 import { usePersonalFavoriteIds } from '@/auth/usePersonalFavorite';
+import { signOutAction } from '@/auth/actions';
+import { leaveExpiredWebSession } from '@/auth/web-session-document';
+import { publishWebSessionChange } from '@/auth/web-session-events';
 
 jest.mock('../src/app/media-navigation-animation', () => ({createMediaNavigationAnimation:()=>({set:jest.fn()})}));
 jest.mock('../src/media/useMediaDisplayPreferences', () => ({__esModule:true,default:()=>({isWideGrid:false,setIsWideGrid:jest.fn(),videoPreviewMode:'hover',setVideoPreviewMode:jest.fn()})}));
 jest.mock('../src/auth/actions', () => ({signOutAction:jest.fn()}));
+jest.mock('../src/auth/web-session-document', () => ({leaveExpiredWebSession:jest.fn()}));
+jest.mock('../src/auth/web-session-events', () => ({publishWebSessionChange:jest.fn()}));
 jest.mock('../src/admin/actions', () => ({getAdminDataAction:jest.fn()}));
 let mockEmailHint:string|undefined;
 jest.mock('../src/auth', () => ({storeAuthEmailCookie:jest.fn(),clearAuthEmailCookie:jest.fn(),getAuthEmailCookie:()=>mockEmailHint}));
@@ -25,7 +30,7 @@ let mockPathname = '/';
 jest.mock('next/navigation', () => ({usePathname:()=> mockPathname,useRouter:()=>mockRouter}));
 beforeEach(()=>{mockPathname='/';mockEmailHint=undefined;jest.clearAllMocks();delete window.nileframeDesktopSession;});
 const session = {user:{id:'admin',email:'admin@example.test',role:'admin',status:'active',twoFactorPending:false},expires:'2099-01-01'} as Session;
-function Probe(){const state=useAppState();return <><output>{JSON.stringify({signedIn:state.isUserSignedIn,email:state.userEmail,canUpload:state.canUpload})}</output><button onClick={state.retryAuthCheck}>Refresh session</button><SignInOrUploadClient shouldResize={false} onLastUpload={async()=>undefined}/></>;}
+function Probe(){const state=useAppState();return <><output>{JSON.stringify({signedIn:state.isUserSignedIn,email:state.userEmail,canUpload:state.canUpload})}</output><button onClick={state.retryAuthCheck}>Refresh session</button><button onClick={()=>state.signOutAndRefresh?.()}>Sign out</button><SignInOrUploadClient shouldResize={false} onLastUpload={async()=>undefined}/></>;}
 function mount(initialAuth?:Session|null){return render(<SWRConfig value={{provider:()=>new Map(),dedupingInterval:0,shouldRetryOnError:false,revalidateOnFocus:false}}><AppStateProvider initialAuth={initialAuth}><Probe/></AppStateProvider></SWRConfig>);}
 const response = (data:unknown) => Promise.resolve({ok:true,headers:new Headers(),json:async()=>data});
 
@@ -51,6 +56,18 @@ it('offers retry instead of a login form when the first session check fails',asy
   expect(screen.queryByRole('link',{name:'Sign in'})).toBeNull();expect(container.querySelector('form')).toBeNull();
   global.fetch=jest.fn(()=>response(session)) as any;fireEvent.click(screen.getByRole('button',{name:'Try again'}));
   await screen.findByRole('button',{name:'Upload media'});
+});
+
+it('leaves a signed-out web document and notifies other tabs before publishing anonymous state', async () => {
+  const web={...session,sessionKind:'web'} as Session;
+  global.fetch=jest.fn(()=>response(web)) as any;
+  mount(web); await screen.findByRole('button',{name:'Upload media'});
+  jest.mocked(leaveExpiredWebSession).mockImplementationOnce(()=>{
+    expect(screen.getByRole('status').textContent).toContain('"signedIn":true');
+  });
+  fireEvent.click(screen.getByRole('button',{name:'Sign out'}));
+  await waitFor(()=>expect(leaveExpiredWebSession).toHaveBeenCalledWith(window.location.href));
+  expect(signOutAction).toHaveBeenCalledTimes(1); expect(publishWebSessionChange).toHaveBeenCalledTimes(1);
 });
 
 it('never grants upload controls to an account waiting for panel MFA',async()=>{
