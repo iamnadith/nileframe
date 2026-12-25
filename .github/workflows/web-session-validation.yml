@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -53,7 +53,7 @@ jobs:
       - name: Install isolated browser engines
         run: node node_modules/playwright-core/cli.js install --with-deps chromium webkit
       - name: Reproduce prior playback expiry
-        run: node tools/audit-web-session-playback.mjs --baseline=$(git rev-parse HEAD^)
+        run: node tools/audit-web-session-playback.mjs --baseline=213a37c9
       - name: Chromium real playback and private-tab audit
         run: node tools/audit-web-session-playback.mjs
       - name: WebKit real playback and private-tab audit

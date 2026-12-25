@@ -240,6 +240,17 @@ it('checks sign-out messages even in a background tab without trusting them as a
   expect(postCount()).toBe(0); view.unmount();
 });
 
+it('conceals a visible private tab immediately on a session-change message while checking the server', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  let resolve!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  fireEvent(window, new Event('media-panel:web-session-changed'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  await act(async () => resolve({ ok: true, status: 200, json: async () => ({ kind: 'web', session: state() }) } as Response));
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); expect(leaveExpiredWebSession).not.toHaveBeenCalled(); view.unmount();
+});
+
 it('does not let playback or a sign-out message revive an expired or absolute-lifetime session', async () => {
   minutes = 3; expires = base + 4 * 60_000;
   const video = fullPlayer();

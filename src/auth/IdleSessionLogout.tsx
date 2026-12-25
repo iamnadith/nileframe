@@ -5,7 +5,7 @@ import { isPathProtected } from '@/app/path';
 import { useAppState } from '@/app/AppState';
 import { leaveExpiredWebSession } from './web-session-document';
 import { observeWebSessionPlayback } from './web-session-playback';
-import WebSessionShield, { revealWebSessionDocument, webSessionConcealEpoch } from './WebSessionShield';
+import WebSessionShield, { concealWebSessionDocument, revealWebSessionDocument, webSessionConcealEpoch } from './WebSessionShield';
 import { WEB_SESSION_CHANGED } from './web-session-events';
 import { isPathAllowedWithoutSessionInPrivateMode } from './site-access-routes';
 import { isWebUserActivity, isWebSessionState, webSessionDeadline, WEB_ACTIVITY_INTERVAL_MS, WEB_SESSION_ENDPOINT,
@@ -146,7 +146,10 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       } else void flush();
     };
     const resume = () => { if (!document.hidden) void check(); };
-    const changed = () => { void check(); };
+    const changed = () => {
+      if (privateContent && !desktop) concealWebSessionDocument();
+      void check();
+    };
     const storage = (event: StorageEvent) => { if (event.key === WEB_SESSION_CHANGED) changed(); };
     let channel: BroadcastChannel | undefined;
     try { channel = new BroadcastChannel(WEB_SESSION_CHANGED); channel.onmessage = changed; } catch {}
@@ -174,6 +177,6 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       window.removeEventListener('storage', storage);
       channel?.close();
     };
-  }, [isUserSignedIn, userId]);
+  }, [isUserSignedIn, userId, privateContent]);
   return <WebSessionShield privateContent={privateContent} />;
 }
