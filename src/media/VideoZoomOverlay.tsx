@@ -165,6 +165,7 @@ export default function VideoZoomOverlay({
           </Dialog.Close>
           <video
             ref={setVideoRef}
+            data-web-session-player
             className="w-full h-full max-h-[80vh] object-contain rounded-md bg-black"
             src={progressiveUrl ?? activePlaybackUrl}
             poster={posterUrl}

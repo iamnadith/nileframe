@@ -28,3 +28,17 @@ it('reloads the selected current entry, including a different URL restored from 
     expect(reload).toHaveBeenCalledTimes(2);expect(replace).not.toHaveBeenCalled();
   }finally{Reflect.deleteProperty(globalThis,'window');Reflect.deleteProperty(globalThis,'document');}
 });
+
+it('stops native fullscreen playback and keeps the sign-in shield visible while a background navigation is deferred', () => {
+  const pause=jest.fn(),exitNative=jest.fn(),reload=jest.fn();
+  const root={style:{visibility:''},dataset:{} as Record<string,string>};
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:root,
+    querySelectorAll:()=>[{pause,webkitExitFullscreen:exitNative}],exitFullscreen:()=>Promise.reject(new Error('not fullscreen'))}});
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{href:'https://panel.test/full',reload},addEventListener:jest.fn()}});
+  try {
+    leaveExpiredWebSession('https://panel.test/full');
+    expect(pause).toHaveBeenCalledTimes(1);expect(exitNative).toHaveBeenCalledTimes(1);
+    expect(root.dataset).toMatchObject({webSessionExpired:'true',webSessionConcealed:'true'});
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally { Reflect.deleteProperty(globalThis,'window');Reflect.deleteProperty(globalThis,'document'); }
+});

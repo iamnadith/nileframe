@@ -6,7 +6,8 @@ jest.mock('../src/auth/web-session-policy', () => ({ ...jest.requireActual('../s
   isWebUserActivity: jest.fn((event: Event) => event.isTrusted),
 }));
 jest.mock('../src/app/AppState', () => ({ useAppState: () => ({ isUserSignedIn: true, userId: 'alice' }) }));
-jest.mock('../src/app/path', () => ({ PATH_SIGN_IN: '/sign-in' }));
+jest.mock('../src/app/path', () => ({ PATH_SIGN_IN: '/sign-in', isPathProtected: () => false }));
+jest.mock('next/navigation', () => ({ usePathname: () => '/full' }));
 jest.mock('../src/auth/web-session-document', () => ({ leaveExpiredWebSession: jest.fn() }));
 const base = Date.parse('2026-01-01T00:00:00Z');
 const id = '00000000-0000-4000-8000-000000000001';
@@ -23,6 +24,8 @@ beforeEach(() => {
   jest.mocked(policy.isWebUserActivity).mockImplementation(event => event.isTrusted);
   Object.defineProperty(document,'hidden',{ configurable:true,value:false });
   jest.mocked(leaveExpiredWebSession).mockReset();
+  delete document.documentElement.dataset.webSessionConcealed;
+  delete document.documentElement.dataset.webSessionExpired;
   fetchMock = jest.spyOn(globalThis,'fetch').mockImplementation(async (_url, init) => {
     if (desktop) return { ok:true,status:200,json:async()=>({kind:'desktop'}) } as Response;
     if (Date.now() >= Math.min(expires,minutes===0?Infinity:lastActivity+minutes*60_000))
@@ -128,4 +131,141 @@ it('does not mistake a temporary session-check failure for a logout', async () =
   const view=render(<IdleSessionLogout />); await settle(); fetchMock.mockRejectedValueOnce(new Error('offline'));
   await advance(30_000); expect(leaveExpiredWebSession).not.toHaveBeenCalled();
   await advance(15_000); expect(leaveExpiredWebSession).not.toHaveBeenCalled(); expect(lastActivity).toBe(base); view.unmount();
+});
+
+function fullPlayer(native = true, preview = false) {
+  const video = document.createElement('video');
+  if (!preview) video.dataset.webSessionPlayer = 'true';
+  else video.dataset.mediaPreviewPlayer = 'true';
+  video.src = '/fixture.mp4';
+  Object.defineProperties(video, {
+    currentTime: { configurable: true, writable: true, value: 0 },
+    paused: { configurable: true, writable: true, value: false },
+    readyState: { configurable: true, value: 3 },
+    webkitDisplayingFullscreen: { configurable: true, value: native },
+  });
+  video.getBoundingClientRect = () => ({ top: 0, left: 0, bottom: 200, right: 200, width: 200, height: 200 } as DOMRect);
+  document.body.append(video);
+  return video;
+}
+
+it.each([true, false])('keeps advancing full playback active without DOM input (native fullscreen: %s)', async native => {
+  minutes = 3;
+  const video = fullPlayer(native);
+  const view = render(<IdleSessionLogout />); await settle();
+  for (let index = 0; index < 20; index++) {
+    video.currentTime += 30;
+    await advance(30_000);
+  }
+  expect(postCount()).toBeGreaterThanOrEqual(19);
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  Object.defineProperty(video, 'paused', { value: true });
+  fireEvent(video, new Event('pause'));
+  await advance(3 * 60_000);
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  view.unmount(); video.remove();
+});
+
+it.each(['preview', 'frozen', 'hidden'])('does not extend inactivity for %s playback', async kind => {
+  minutes = 3;
+  const video = fullPlayer(true, kind === 'preview');
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  if (kind === 'hidden') {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    fireEvent(document, new Event('visibilitychange'));
+  }
+  for (let index = 0; index < 6; index++) {
+    if (kind !== 'frozen') video.currentTime += 30;
+    await advance(30_000);
+  }
+  expect(postCount()).toBe(0);
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  view.unmount(); video.remove();
+});
+
+it('keeps private content concealed on background snapshots and until a return check succeeds', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  let resolve!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  fireEvent(document, new Event('visibilitychange')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  await act(async () => resolve({ ok: true, status: 200, json: async () => ({ kind: 'web', session: state() }) } as Response));
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0);
+  view.unmount();
+});
+
+it('conceals a private tab before it expires and never reveals it on expired BFCache return', async () => {
+  minutes = 3;
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('pagehide'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  jest.setSystemTime(base + 4 * 60_000);
+  fireEvent(window, new Event('pageshow')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('does not reveal returning private content from a response started before the tab was hidden', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  let oldCheck!: (value: Response) => void, freshCheck!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { oldCheck = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { freshCheck = resolve; }));
+  fireEvent(window, new Event('focus')); await settle();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  fireEvent(document, new Event('visibilitychange')); await settle();
+  const valid = () => ({ ok: true, status: 200, json: async () => ({ kind: 'web', session: state() }) } as Response);
+  await act(async () => oldCheck(valid())); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  await act(async () => freshCheck(valid())); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined(); view.unmount();
+});
+
+it('checks sign-out messages even in a background tab without trusting them as activity', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 401 } as Response);
+  fireEvent(window, new StorageEvent('storage', { key: 'media-panel:web-session-changed', newValue: 'changed' }));
+  await settle();
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('does not let playback or a sign-out message revive an expired or absolute-lifetime session', async () => {
+  minutes = 3; expires = base + 4 * 60_000;
+  const video = fullPlayer();
+  const view = render(<IdleSessionLogout />); await settle();
+  for (let index = 0; index < 8; index++) { video.currentTime += 30; await advance(30_000); }
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  view.unmount(); video.remove();
+});
+
+it('discards a private cached document when another tab changes the authenticated session', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('pagehide'));
+  fetchMock.mockResolvedValueOnce({ ok: true, status: 200,
+    json: async () => ({ kind: 'web', session: { ...state(), id: '00000000-0000-4000-8000-000000000099' } }) } as Response);
+  fireEvent(window, new Event('focus')); await settle();
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('keeps public browsing visible in background without extending its authenticated inactivity deadline', async () => {
+  const view = render(<IdleSessionLogout />); await settle();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  await advance(15 * 60_000);
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(postCount()).toBe(0); view.unmount();
 });
