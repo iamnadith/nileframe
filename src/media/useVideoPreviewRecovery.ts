@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
+import { isWebMediaSuppressed, WEB_MEDIA_FOREGROUND_READY } from './web-media-lifecycle';
 import {
   hasVideoPreviewPlaybackLease, VIDEO_PREVIEW_USER_GESTURE, VIDEO_PREVIEW_VIEWPORT_SETTLED,
 } from './video-preview-events';
@@ -77,7 +78,7 @@ export default function useVideoPreviewRecovery({
   };
 
   const canRecover = useCallback(() =>
-    !suspendRecoveryRef.current && !hasReportedFatalError.current &&
+    !isWebMediaSuppressed() && !suspendRecoveryRef.current && !hasReportedFatalError.current &&
     (activeRef.current || recoverWhileInactiveRef.current), []);
 
   const resetRetryBudget = useCallback(() => {
@@ -286,6 +287,7 @@ export default function useVideoPreviewRecovery({
     document.addEventListener('resume', onWake);
     window.addEventListener('pageshow', onWake);
     window.addEventListener('focus', onWake);
+    window.addEventListener(WEB_MEDIA_FOREGROUND_READY, onWake);
     return () => {
       cancelWake();
       clearStartupTimer();
@@ -295,6 +297,7 @@ export default function useVideoPreviewRecovery({
       document.removeEventListener('resume', onWake);
       window.removeEventListener('pageshow', onWake);
       window.removeEventListener('focus', onWake);
+      window.removeEventListener(WEB_MEDIA_FOREGROUND_READY, onWake);
     };
   }, [
     active,

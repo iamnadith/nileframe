@@ -27,6 +27,7 @@ beforeEach(() => {
   jest.mocked(leaveExpiredWebSession).mockReset();
   delete document.documentElement.dataset.webSessionConcealed;
   delete document.documentElement.dataset.webSessionExpired;
+  delete document.documentElement.dataset.webMediaBackgrounded;
   delete document.documentElement.dataset.desktop;
   fetchMock = jest.spyOn(globalThis,'fetch').mockImplementation(async (_url, init) => {
     if (desktop) return { ok:true,status:200,json:async()=>({kind:'desktop'}) } as Response;

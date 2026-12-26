@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect } from 'react';
-import { observeWebMediaLifecycle, WEB_MEDIA_FOREGROUND_READY } from '@/media/web-media-lifecycle';
+import { observeWebMediaLifecycle, WEB_MEDIA_BACKGROUND, WEB_MEDIA_FOREGROUND_READY } from '@/media/web-media-lifecycle';
 
 let concealEpoch = 0;
 let windowBlurred = false;
@@ -15,8 +15,10 @@ export function concealWebSessionDocument() {
 }
 export function revealWebSessionDocument() {
   if (document.documentElement.dataset.webSessionExpired !== 'true') {
-    const concealed = document.documentElement.dataset.webSessionConcealed === 'true';
+    const concealed = document.documentElement.dataset.webSessionConcealed === 'true' ||
+      document.documentElement.dataset.webMediaBackgrounded === 'true';
     delete document.documentElement.dataset.webSessionConcealed;
+    delete document.documentElement.dataset.webMediaBackgrounded;
     if (concealed) window.dispatchEvent(new Event(WEB_MEDIA_FOREGROUND_READY));
   }
 }
@@ -33,12 +35,17 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       () => !document.hidden && !pageSuspended,
     );
     const conceal = () => {
+      document.documentElement.dataset.webMediaBackgrounded = 'true';
       if (privateContent) concealWebSessionDocument();
+      window.dispatchEvent(new Event(WEB_MEDIA_BACKGROUND));
       media.pause();
+    };
+    const revealPublic = () => {
+      if (!privateContent && isWebSessionForeground()) revealWebSessionDocument();
     };
     const visibility = () => {
       if (document.hidden) conceal();
-      else windowBlurred = !document.hasFocus();
+      else { windowBlurred = !document.hasFocus(); revealPublic(); }
     };
     const blur = (event: Event) => {
       // Input focus moving between controls is not a page focus loss.
@@ -47,7 +54,7 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       conceal();
     };
     const focus = (event: Event) => {
-      if (event.target === window) windowBlurred = false;
+      if (event.target === window) { windowBlurred = false; revealPublic(); }
     };
     const suspend = () => {
       pageSuspended = true;
@@ -56,6 +63,7 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
     const resume = () => {
       pageSuspended = false;
       windowBlurred = !document.hasFocus();
+      revealPublic();
     };
     if (!isWebSessionForeground()) conceal();
     // Capture before React/browser return listeners can start session checks.

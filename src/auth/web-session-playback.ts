@@ -1,4 +1,4 @@
-import { documentPictureInPictureWindow, isVideoPictureInPicture, webVideoElements } from '@/media/web-media-lifecycle';
+import { documentPictureInPictureWindow, isVideoPictureInPicture, isWebMediaSuppressed, webVideoElements } from '@/media/web-media-lifecycle';
 
 // Only deliberately opened full players opt in. Automatic previews must never
 // keep an unattended web session alive.
@@ -28,6 +28,7 @@ export function observeWebSessionPlayback(activity: (pictureInPicture: boolean) 
     if (document.hidden) return false;
     if (video.webkitDisplayingFullscreen || video.webkitPresentationMode === 'fullscreen' ||
       nativeFullscreen.has(video) || document.fullscreenElement?.contains(video)) return true;
+    if (isWebMediaSuppressed()) return false;
     const rect = video.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.right <= 0 ||
       rect.top >= window.innerHeight || rect.left >= window.innerWidth) return false;

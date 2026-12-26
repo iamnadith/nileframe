@@ -1,4 +1,9 @@
 export const WEB_MEDIA_FOREGROUND_READY = 'media-panel:web-media-foreground-ready';
+export const WEB_MEDIA_BACKGROUND = 'media-panel:web-media-background';
+export const isWebMediaSuppressed = () => document.hidden ||
+  document.documentElement.dataset.webMediaBackgrounded === 'true' ||
+  document.documentElement.dataset.webSessionConcealed === 'true' ||
+  document.documentElement.dataset.webSessionExpired === 'true';
 
 type PresentedVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;

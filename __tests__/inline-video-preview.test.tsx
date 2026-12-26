@@ -1,4 +1,5 @@
 import InlineVideoPreview from '@/media/InlineVideoPreview';
+import { WEB_MEDIA_FOREGROUND_READY } from '@/media/web-media-lifecycle';
 import { act, fireEvent, render } from '@testing-library/react';
 import { Activity, StrictMode } from 'react';
 import {
@@ -6,6 +7,25 @@ import {
 } from '@/media/video-preview-events';
 
 describe('inline video preview', () => {
+  it('waits through private concealment without consuming retries, then wakes after authorization', async () => {
+    jest.useFakeTimers();
+    const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const onError = jest.fn();
+    document.documentElement.dataset.webSessionConcealed = 'true';
+    const view = render(<InlineVideoPreview src="/private-resume.mp4" active onError={onError} />);
+    try {
+      await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
+      expect(play).not.toHaveBeenCalled(); expect(onError).not.toHaveBeenCalled();
+      delete document.documentElement.dataset.webSessionConcealed;
+      fireEvent(window, new Event(WEB_MEDIA_FOREGROUND_READY));
+      await act(async () => { await jest.advanceTimersByTimeAsync(20); });
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      delete document.documentElement.dataset.webSessionConcealed;
+      view.unmount(); play.mockRestore(); jest.useRealTimers();
+    }
+  });
   it('does not restart a revoked native lease while React still reports active playback', async () => {
     jest.useFakeTimers();
     const previous = HTMLMediaElement.prototype.play;
