@@ -316,23 +316,32 @@ it('does not conceal private content when focus moves between form controls', as
   input.remove(); view.unmount();
 });
 
-it('keeps an initially unfocused private document concealed until a focused check succeeds', async () => {
+it('renders a verified visible page after refresh even when hasFocus remains false', async () => {
   jest.mocked(document.hasFocus).mockReturnValue(false);
   const view = render(<IdleSessionLogout privateSite />); await settle();
   await advance(30_000);
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('keeps a frozen page concealed during polling but accepts focus as return without resume', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(document, new Event('freeze'));
+  await advance(30_000);
   expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
-  jest.mocked(document.hasFocus).mockReturnValue(true);
   fireEvent(window, new Event('focus')); await settle();
   expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
   expect(postCount()).toBe(0); view.unmount();
 });
 
-it('keeps a frozen document concealed on focus and polling until resume validates it', async () => {
+it('restores on visible return without focus/pageshow even when hasFocus is still false', async () => {
   const view = render(<IdleSessionLogout privateSite />); await settle();
-  fireEvent(document, new Event('freeze'));
-  fireEvent(window, new Event('focus')); await advance(30_000);
-  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
-  fireEvent(document, new Event('resume')); await settle();
+  fireEvent(window, new Event('blur')); fireEvent(window, new Event('pagehide'));
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  jest.mocked(document.hasFocus).mockReturnValue(false);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  fireEvent(document, new Event('visibilitychange')); await settle();
   expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
   expect(postCount()).toBe(0); view.unmount();
 });
@@ -353,9 +362,9 @@ it('does not let a request made while blurred uncover the page after focus retur
   view.unmount();
 });
 
-it('does not count blurred-page DOM input as activity or delay expiration', async () => {
+it('does not count synthetic input in a blurred page as return or activity', async () => {
   minutes = 3;
-  jest.mocked(policy.isWebUserActivity).mockReturnValue(true);
+  jest.mocked(policy.isWebUserActivity).mockReturnValue(false);
   const view = render(<IdleSessionLogout privateSite />); await settle();
   fireEvent(window, new Event('blur'));
   for (let index = 0; index < 6; index++) { await advance(30_000); fireEvent.wheel(window); }
@@ -398,4 +407,77 @@ it('credits intentional PiP on the home screen but expires once its playback pau
   expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
   expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
   view.unmount(); video.remove();
+});
+
+it('checks sessions without AbortSignal.any or AbortSignal.timeout', async () => {
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  const timeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+  Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+  Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined });
+  const view = render(<IdleSessionLogout privateSite />);
+  try {
+    await settle(); expect(fetchMock).toHaveBeenCalled();
+    fireEvent(window, new Event('blur')); fireEvent(window, new Event('focus')); await settle();
+    expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+    expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    if (any) Object.defineProperty(AbortSignal, 'any', any); else Reflect.deleteProperty(AbortSignal, 'any');
+    if (timeout) Object.defineProperty(AbortSignal, 'timeout', timeout); else Reflect.deleteProperty(AbortSignal, 'timeout');
+  }
+});
+
+it('starts a fresh return check immediately instead of waiting for an older hung request', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+  fireEvent(window, new Event('focus')); await settle();
+  const before = fetchMock.mock.calls.length;
+  fireEvent(window, new Event('blur')); fireEvent(window, new Event('focus')); await settle();
+  expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled(); view.unmount();
+});
+
+it('recovers with trusted input when no browser return events arrive', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur')); fireEvent(window, new Event('pagehide'));
+  jest.mocked(document.hasFocus).mockReturnValue(false);
+  jest.mocked(policy.isWebUserActivity).mockReturnValue(true);
+  fireEvent.pointerDown(window); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled(); view.unmount();
+});
+
+it('never reveals an expired page from trusted return input', async () => {
+  minutes = 3;
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur')); fireEvent(window, new Event('pagehide'));
+  jest.setSystemTime(base + 4 * 60_000);
+  jest.mocked(policy.isWebUserActivity).mockReturnValue(true);
+  fireEvent.pointerDown(window); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('reloads for server authorization after a concealed return request or its JSON body hangs', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: () => new Promise(() => {}) } as Response);
+  fireEvent(window, new Event('focus')); await settle();
+  await advance(9999); expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  await advance(1); expect(leaveExpiredWebSession).toHaveBeenCalledWith(window.location.href);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it.each(['offline', 'server', 'invalid'])('does not leave a private return blank indefinitely after %s validation failure', async kind => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  if (kind === 'offline') fetchMock.mockRejectedValueOnce(new Error('offline'));
+  else fetchMock.mockResolvedValueOnce({ ok: kind === 'invalid', status: kind === 'server' ? 503 : 200,
+    json: async () => ({}) } as Response);
+  fireEvent(window, new Event('focus')); await settle();
+  expect(leaveExpiredWebSession).toHaveBeenCalledWith(window.location.href);
+  expect(postCount()).toBe(0); view.unmount();
 });

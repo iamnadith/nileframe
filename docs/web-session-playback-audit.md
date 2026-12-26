@@ -38,6 +38,22 @@ which the browser still reports visible. A fresh check after focus/pageshow/
 resume is required. Tests first reproduced both missing blur concealment and
 the pagehide/polling uncover race on 553f6fe4.
 
+The return regression reported after 0d2d0419 was reproduced separately:
+`hasFocus()` could remain false on a visible refresh; focus could arrive without
+resume; visibility could return without focus/pageshow. None of these may leave
+the render gate latched shut. Startup now trusts the fresh server-authorized
+document. Positive visible/focus/pageshow/resume signals clear stale lifecycle
+latches before validation; trusted input can recover a return with missing
+events. Focus/visibility alone still do not renew activity.
+
+Session checks no longer require AbortSignal.any/timeout. Per-request manual
+abort/deadline handling bounds both fetch and JSON parsing. A fresh foreground
+check cancels an obsolete pre-hide/background check immediately; stale responses
+cannot reveal or discard the current document. A failed/hung private return
+check re-authorizes with a full document request instead of keeping an endless
+blank page. That request never clears a valid session cookie. Hide is synchronous
+and normal reveal has no artificial delay beyond authorization.
+
 Normal videos and previews pause on visibility loss or suspension; visible
 inline players also pause on window blur. Capture-phase play/playing listeners
 stop late background restart attempts. Visible native fullscreen is preserved
@@ -86,6 +102,13 @@ lifecycle orderings and native fullscreen presentation. PiP presentation is
 simulated for WebKit/Firefox; the separate Chromium pass uses the actual native
 PiP API. Browser chrome/tab-overview capture and a physical iPhone home screen
 are not exercised by these fixtures. No production data or credentials are used.
+
+The updated browser audit additionally disables the newer AbortSignal static
+APIs and forces hasFocus() false across reloads. It exercises real refresh and
+failed-check document navigation, trusted-input recovery and nine repeated
+hide/return cycles with only focus, visibility or pageshow. It reports hide and
+reveal timings measured with performance.now(); fixture timing is not production
+latency or a native tab-preview guarantee.
 
 A physical iPhone is not exercised by desktop WebKit/Chromium emulation. Browser/OS tab
 thumbnails are browser-owned: web code cannot replace an already cached native

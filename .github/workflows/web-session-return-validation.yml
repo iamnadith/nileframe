@@ -1,0 +1,81 @@
+name: Web session return validation
+on:
+  push:
+    branches: [codex/web-session-return-validation]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: isolated-session-fixture
+          POSTGRES_DB: session_build
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgres://fixture:isolated-session-fixture@127.0.0.1:5432/session_build?sslmode=disable
+      POSTGRES_URL: postgres://fixture:isolated-session-fixture@127.0.0.1:5432/session_build?sslmode=disable
+      DISABLE_POSTGRES_SSL: '1'
+      AUTH_SECRET: isolated-session-build-secret-without-production-access
+      NEXT_PUBLIC_DOMAIN: http://localhost:3000
+      NILEFRAME_GITHUB_SCHEDULER: '0'
+      MEDIA_PANEL_BUILD_WORKERS: '2'
+      NEXT_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Session, privacy and playback regressions
+        run: >-
+          node node_modules/jest/bin/jest.js
+          __tests__/idle-session-logout.test.tsx __tests__/web-session-playback.test.ts
+          __tests__/web-session-document.test.ts __tests__/client-session-revalidation.test.tsx
+          __tests__/client-session-expiry.test.ts __tests__/web-session-route.test.ts
+          __tests__/video-zoom-overlay.test.tsx __tests__/media-large-playback.test.tsx
+          __tests__/web-media-lifecycle.test.ts __tests__/video-playback-manager.test.ts
+          __tests__/video-preview-lifecycle.test.ts __tests__/media-grid-smart-interaction.test.tsx
+          __tests__/inline-video-preview.test.tsx __tests__/media-medium-preview-startup.test.tsx
+          __tests__/full-video-playback.test.ts __tests__/priority-video-preview.test.tsx
+          __tests__/smart-preview-rows.test.ts __tests__/preview-source-recovery.test.tsx
+          src/auth/web-sessions.test.ts src/auth/WebSessionPreferences.test.tsx
+          --runInBand --silent
+      - name: Complete production build with disposable database
+        run: pnpm run build
+      - name: Install isolated browser engines
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium webkit firefox
+      - name: Reproduce prior playback expiry
+        run: node tools/audit-web-session-playback.mjs --baseline=213a37c9
+      - name: Chromium real playback and private-tab audit
+        run: node tools/audit-web-session-playback.mjs
+      - name: WebKit real playback and private-tab audit
+        env:
+          NILEFRAME_SESSION_TEST_BROWSER: webkit
+        run: node tools/audit-web-session-playback.mjs
+      - name: Chromium native PiP control audit
+        env:
+          NILEFRAME_TEST_NATIVE_PIP: '1'
+        run: node tools/audit-web-session-playback.mjs
+      - name: Firefox real playback and private-tab audit
+        env:
+          NILEFRAME_SESSION_TEST_BROWSER: firefox
+        run: node tools/audit-web-session-playback.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: web-session-browser-evidence
+          retention-days: 1
+          path: scratch/web-session-playback-*/**/*.png

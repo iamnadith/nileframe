@@ -4,9 +4,9 @@ import { concealWebSessionDocument } from './WebSessionShield';
 import { VideoPlaybackManager } from '@/utility/VideoPlaybackManager';
 import { webVideoElements } from '@/media/web-media-lifecycle';
 
-// Do not wait for a sign-out network request to conceal an expired authenticated
-// document. Its server record is already invalid. A late cookie-clearing
-// response could otherwise clear a subsequent sign-in in another tab.
+// Discard stale/unverified content without a cookie-clearing request. The fresh
+// document authorizes the current cookie (or redirects to sign-in); a late
+// sign-out response could otherwise clear a subsequent sign-in in another tab.
 export function leaveExpiredWebSession(destination: string) {
   if (document.documentElement.dataset.webSessionExpired === 'true') return;
   const reloadCurrentEntry = destination === window.location.href;

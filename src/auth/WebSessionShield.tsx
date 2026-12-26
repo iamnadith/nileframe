@@ -2,6 +2,8 @@
 
 import { useLayoutEffect } from 'react';
 import { observeWebMediaLifecycle, WEB_MEDIA_BACKGROUND, WEB_MEDIA_FOREGROUND_READY } from '@/media/web-media-lifecycle';
+import { isWebUserActivity } from './web-session-policy';
+import { WEB_SESSION_RESUME_REQUESTED } from './web-session-events';
 
 let concealEpoch = 0;
 let windowBlurred = false;
@@ -29,7 +31,6 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
     windowBlurred = false;
     pageSuspended = false;
     if (!privateContent) revealWebSessionDocument();
-    windowBlurred = !document.hasFocus();
     const media = observeWebMediaLifecycle(
       () => !isWebSessionForeground() || document.documentElement.dataset.webSessionConcealed === 'true',
       () => !document.hidden && !pageSuspended,
@@ -43,9 +44,17 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
     const revealPublic = () => {
       if (!privateContent && isWebSessionForeground()) revealWebSessionDocument();
     };
+    const activate = () => {
+      if (document.hidden) return;
+      // A real return can omit focus/pageshow/resume, and hasFocus() can still
+      // be false on a visible freshly loaded page. Do not make it a render gate.
+      windowBlurred = false;
+      pageSuspended = false;
+      revealPublic();
+    };
     const visibility = () => {
       if (document.hidden) conceal();
-      else { windowBlurred = !document.hasFocus(); revealPublic(); }
+      else activate();
     };
     const blur = (event: Event) => {
       // Input focus moving between controls is not a page focus loss.
@@ -54,16 +63,19 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       conceal();
     };
     const focus = (event: Event) => {
-      if (event.target === window) { windowBlurred = false; revealPublic(); }
+      if (event.target === window) activate();
     };
     const suspend = () => {
       pageSuspended = true;
       conceal();
     };
-    const resume = () => {
-      pageSuspended = false;
-      windowBlurred = !document.hasFocus();
-      revealPublic();
+    const resume = () => activate();
+    const interact = (event: Event) => {
+      if (document.hidden || !isWebUserActivity(event)) return;
+      if (isWebSessionForeground() && document.documentElement.dataset.webSessionConcealed !== 'true' &&
+        document.documentElement.dataset.webMediaBackgrounded !== 'true') return;
+      activate();
+      window.dispatchEvent(new Event(WEB_SESSION_RESUME_REQUESTED));
     };
     if (!isWebSessionForeground()) conceal();
     // Capture before React/browser return listeners can start session checks.
@@ -74,6 +86,8 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
     document.addEventListener('freeze', suspend, true);
     window.addEventListener('pageshow', resume, true);
     document.addEventListener('resume', resume, true);
+    const inputEvents = ['pointerdown', 'touchstart', 'keydown', 'wheel'];
+    inputEvents.forEach(event => window.addEventListener(event, interact, { capture: true, passive: true }));
     return () => {
       media.dispose();
       window.removeEventListener('blur', blur, true);
@@ -83,6 +97,7 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       document.removeEventListener('freeze', suspend, true);
       window.removeEventListener('pageshow', resume, true);
       document.removeEventListener('resume', resume, true);
+      inputEvents.forEach(event => window.removeEventListener(event, interact, true));
     };
   }, [privateContent]);
   return null;
