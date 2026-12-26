@@ -125,3 +125,40 @@ it('falls back to native PiP when the Document PiP window is rejected', async ()
     Reflect.deleteProperty(window, 'documentPictureInPicture');
   }
 });
+
+it('closes Document PiP on session expiry without restarting its original video', async () => {
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  const pipWindow = Object.assign(new EventTarget(), {
+    document: document.implementation.createHTMLDocument(),
+    setInterval: jest.fn(() => 1), clearInterval: jest.fn(),
+    close: jest.fn((): void => { pipWindow.dispatchEvent(new Event('pagehide')); }),
+  });
+  Object.defineProperty(window, 'documentPictureInPicture', { configurable: true,
+    value: { requestWindow: jest.fn().mockResolvedValue(pipWindow) } });
+  const source = createPlayer(); source.dataset.webSessionPlayer = 'true';
+  Object.defineProperty(source, 'paused', { value: false });
+  try {
+    await expect(VideoPlaybackManager.togglePiP(source)).resolves.toBe(true);
+    expect(pipWindow.document.querySelector('video')?.dataset.webSessionPlayer).toBe('true');
+    await VideoPlaybackManager.exitPiP({ resumeSource: false });
+    expect(source.pause).toHaveBeenCalledTimes(1);
+    expect(source.play).not.toHaveBeenCalled();
+    expect(pipWindow.close).toHaveBeenCalledTimes(1);
+    expect(VideoPlaybackManager.isPiPActive()).toBe(false);
+  } finally { Reflect.deleteProperty(window, 'documentPictureInPicture'); }
+});
+
+it('exits the old Safari PiP player when switching to another video', async () => {
+  const previous = Object.assign(createPlayer(), {
+    webkitPresentationMode: 'picture-in-picture',
+    webkitSetPresentationMode: jest.fn((mode: string) => { previous.webkitPresentationMode = mode; }),
+  });
+  await VideoPlaybackManager.requestPlay(previous);
+  const next = createPlayer();
+  jest.spyOn(VideoPlaybackManager, 'isPiPEnabled').mockReturnValue(false);
+  await VideoPlaybackManager.requestPlay(next);
+  expect(previous.webkitPresentationMode).toBe('inline');
+  expect(previous.pause).toHaveBeenCalled();
+  expect(next.play).toHaveBeenCalledTimes(1);
+});

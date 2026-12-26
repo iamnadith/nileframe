@@ -1,3 +1,5 @@
+import { documentPictureInPictureWindow, isVideoPictureInPicture, webVideoElements } from '@/media/web-media-lifecycle';
+
 // Only deliberately opened full players opt in. Automatic previews must never
 // keep an unattended web session alive.
 export const WEB_SESSION_PLAYER_ATTRIBUTE = 'data-web-session-player';
@@ -9,20 +11,23 @@ type NativeVideo = HTMLVideoElement & {
   webkitPresentationMode?: string;
 };
 
-export function observeWebSessionPlayback(activity: () => void) {
+export function observeWebSessionPlayback(activity: (pictureInPicture: boolean) => void) {
   let disposed = false;
   let samples = new WeakMap<HTMLVideoElement, Sample>();
   let nativeFullscreen = new WeakSet<HTMLVideoElement>();
+  let pipDocument: Document | undefined;
   const reset = () => { samples = new WeakMap(); };
   const isPlayer = (target: EventTarget | null): target is HTMLVideoElement =>
-    target instanceof HTMLVideoElement && target.matches(PLAYER_SELECTOR);
+    Boolean(target && 'nodeName' in target && target.nodeName === 'VIDEO' &&
+      (target as HTMLVideoElement).matches(PLAYER_SELECTOR));
   const isVisible = (video: NativeVideo) => {
     // iOS native fullscreen can leave the inline box outside the viewport.
     // A hidden page still cannot renew, even with a stale fullscreen flag.
-    if (document.hidden || !video.isConnected) return false;
+    if (!video.isConnected) return false;
+    if (isVideoPictureInPicture(video)) return true;
+    if (document.hidden) return false;
     if (video.webkitDisplayingFullscreen || video.webkitPresentationMode === 'fullscreen' ||
       nativeFullscreen.has(video) || document.fullscreenElement?.contains(video)) return true;
-    if (video.webkitPresentationMode === 'picture-in-picture') return false;
     const rect = video.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.right <= 0 ||
       rect.top >= window.innerHeight || rect.left >= window.innerWidth) return false;
@@ -45,12 +50,12 @@ export function observeWebSessionPlayback(activity: () => void) {
     const advanced = video.currentTime - previous.time;
     // A seek is not continuous playback, including a missed seeking event.
     const possibleAdvance = Math.max(2, (at - previous.at) / 1000 * Math.max(1, video.playbackRate) * 1.5 + 0.5);
-    if (advanced > 0 && advanced <= possibleAdvance) activity();
+    if (advanced > 0 && advanced <= possibleAdvance) activity(isVideoPictureInPicture(video));
   };
   const sample = () => {
     if (disposed) return;
-    if (document.hidden) { reset(); return; }
-    document.querySelectorAll<HTMLVideoElement>(PLAYER_SELECTOR).forEach(sampleVideo);
+    syncPiPDocument();
+    webVideoElements().filter(video => video.matches(PLAYER_SELECTOR)).forEach(sampleVideo);
   };
   const progress = (event: Event) => {
     if (event.isTrusted && isPlayer(event.target)) sampleVideo(event.target);
@@ -70,6 +75,22 @@ export function observeWebSessionPlayback(activity: () => void) {
   };
   const visibility = () => { if (document.hidden) reset(); };
   const stopEvents = ['pause', 'ended', 'emptied', 'loadstart', 'error', 'seeking'] as const;
+  function detachPiPDocument() {
+    pipDocument?.removeEventListener('timeupdate', progress, true);
+    stopEvents.forEach(event => pipDocument?.removeEventListener(event, clear, true));
+    pipDocument = undefined;
+  }
+  function syncPiPDocument() {
+    let next: Document | undefined;
+    try { next = documentPictureInPictureWindow()?.document; } catch {}
+    if (next === pipDocument) return;
+    detachPiPDocument();
+    pipDocument = next;
+    pipDocument?.addEventListener('timeupdate', progress, true);
+    stopEvents.forEach(event => pipDocument?.addEventListener(event, clear, true));
+  }
+  const pipApi = (window as Window & { documentPictureInPicture?: EventTarget }).documentPictureInPicture;
+  pipApi?.addEventListener?.('enter', sample);
   document.addEventListener('timeupdate', progress, true);
   stopEvents.forEach(event => document.addEventListener(event, clear, true));
   document.addEventListener('webkitbeginfullscreen', beginFullscreen, true);
@@ -84,6 +105,8 @@ export function observeWebSessionPlayback(activity: () => void) {
     dispose: () => {
       disposed = true;
       reset(); nativeFullscreen = new WeakSet();
+      detachPiPDocument();
+      pipApi?.removeEventListener?.('enter', sample);
       document.removeEventListener('timeupdate', progress, true);
       stopEvents.forEach(event => document.removeEventListener(event, clear, true));
       document.removeEventListener('webkitbeginfullscreen', beginFullscreen, true);

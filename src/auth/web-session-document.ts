@@ -1,6 +1,8 @@
 'use client';
 
 import { concealWebSessionDocument } from './WebSessionShield';
+import { VideoPlaybackManager } from '@/utility/VideoPlaybackManager';
+import { webVideoElements } from '@/media/web-media-lifecycle';
 
 // Do not wait for a sign-out network request to conceal an expired authenticated
 // document. Its server record is already invalid. A late cookie-clearing
@@ -12,10 +14,18 @@ export function leaveExpiredWebSession(destination: string) {
   document.documentElement.dataset.webSessionExpired = 'true';
   concealWebSessionDocument();
   // Native iPhone playback is outside the page's normal paint tree.
-  document.querySelectorAll?.<HTMLVideoElement>('video[data-web-session-player]').forEach(video => {
+  webVideoElements().forEach(video => {
     try { video.pause(); } catch {}
     try { (video as HTMLVideoElement & { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.(); } catch {}
+    const native = video as HTMLVideoElement & {
+      webkitPresentationMode?: string;
+      webkitSetPresentationMode?: (mode: string) => void;
+    };
+    try {
+      if (native.webkitPresentationMode === 'picture-in-picture') native.webkitSetPresentationMode?.('inline');
+    } catch {}
   });
+  void VideoPlaybackManager.exitPiP({ resumeSource: false });
   try { document.exitFullscreen?.()?.catch(() => undefined); } catch {}
   // Reload also works for hash URLs. On BFCache return, use the entry the
   // browser selected, rather than overwriting it with the old expired URL.

@@ -40,14 +40,23 @@ class VideoPlaybackManagerImpl {
 
   isPiPActive(): boolean {
     try {
-      return Boolean(this.pipWindow || document.pictureInPictureElement);
+      return Boolean(this.pipWindow || document.pictureInPictureElement ||
+        (this.currentVideo as HTMLVideoElement & { webkitPresentationMode?: string })
+          ?.webkitPresentationMode === 'picture-in-picture');
     } catch {
       return false;
     }
   }
 
-  async exitPiP(): Promise<void> {
+  async exitPiP({ resumeSource = true, sourceVideo = this.currentVideo }: {
+    resumeSource?: boolean; sourceVideo?: HTMLVideoElement
+  } = {}): Promise<void> {
     try {
+      if (!resumeSource) {
+        this.wasPlayingBeforePiP = false;
+        this.pauseVideo(sourceVideo);
+        if (this.pipVideo) this.pauseVideo(this.pipVideo);
+      }
       if (this.pipWindow) {
         try { this.pipWindow.close(); } catch {}
         this.pipWindow = null;
@@ -56,6 +65,13 @@ class VideoPlaybackManagerImpl {
       if ((document as any).pictureInPictureElement) {
         await (document as any).exitPictureInPicture?.();
       }
+      const native = sourceVideo as HTMLVideoElement & {
+        webkitPresentationMode?: string;
+        webkitSetPresentationMode?: (mode: string) => void;
+      };
+      if (native?.webkitPresentationMode === 'picture-in-picture') {
+        native.webkitSetPresentationMode?.('inline');
+      }
     } catch {
       // ignore
     }
@@ -63,6 +79,7 @@ class VideoPlaybackManagerImpl {
 
   private async requestPiP(video: HTMLVideoElement): Promise<boolean> {
     const v = video as any;
+    const sourceWasPlaying = !video.paused && !video.ended;
     try {
       // Prefer Document PiP if available; it allows full control and captions overlay
       if (this.supportsDocumentPiP()) {
@@ -79,6 +96,7 @@ class VideoPlaybackManagerImpl {
         doc.body.style.margin = '0';
         doc.body.style.background = 'black';
         const pipVid = doc.createElement('video');
+        if (video.hasAttribute('data-web-session-player')) pipVid.dataset.webSessionPlayer = 'true';
         pipVid.style.width = '100%';
         pipVid.style.height = '100%';
         pipVid.style.objectFit = 'contain';
@@ -104,7 +122,7 @@ class VideoPlaybackManagerImpl {
           pipVid.appendChild(nt);
         });
 
-        this.wasPlayingBeforePiP = !video.paused && !video.ended;
+        this.wasPlayingBeforePiP = sourceWasPlaying;
         // Sync current time
         try { pipVid.currentTime = video.currentTime || 0; } catch {}
         // Mute original and play PiP video to avoid double audio
@@ -240,7 +258,7 @@ class VideoPlaybackManagerImpl {
     this.currentVideo = video;
     const switchingVideo = previousVideo && previousVideo !== video;
     const leavingPiP = switchingVideo && (wasPiPActive || this.pipWindow)
-      ? this.exitPiP()
+      ? this.exitPiP({ sourceVideo: previousVideo })
       : undefined;
     if (switchingVideo && (previousVideo !== opts.preserveVideoUntilPlaying || wasPiPActive)) {
       this.pauseVideo(previousVideo);

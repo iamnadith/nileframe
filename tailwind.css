@@ -23,18 +23,12 @@ html {
 }
 
 /* Conceal before background/tab snapshots; reveal only after session validation. */
-[data-web-session-shield] {
-  display: none;
-  position: fixed;
-  inset: 0;
-  z-index: 2147483647;
-}
 html[data-web-session-concealed='true'] body {
-  visibility: hidden;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
-html[data-web-session-concealed='true'] [data-web-session-shield] {
-  display: block;
-  visibility: visible;
+html[data-web-session-concealed='true'] body * {
+  visibility: hidden !important;
 }
 
 /* A hosted desktop view fills its native viewport. Keep the website's usual

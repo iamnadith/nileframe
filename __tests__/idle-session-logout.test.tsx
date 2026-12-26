@@ -23,9 +23,11 @@ beforeEach(() => {
   lastActivity = base; expires = base+3*86400_000; minutes=15; desktop=false;
   jest.mocked(policy.isWebUserActivity).mockImplementation(event => event.isTrusted);
   Object.defineProperty(document,'hidden',{ configurable:true,value:false });
+  jest.spyOn(document, 'hasFocus').mockReturnValue(true);
   jest.mocked(leaveExpiredWebSession).mockReset();
   delete document.documentElement.dataset.webSessionConcealed;
   delete document.documentElement.dataset.webSessionExpired;
+  delete document.documentElement.dataset.desktop;
   fetchMock = jest.spyOn(globalThis,'fetch').mockImplementation(async (_url, init) => {
     if (desktop) return { ok:true,status:200,json:async()=>({kind:'desktop'}) } as Response;
     if (Date.now() >= Math.min(expires,minutes===0?Infinity:lastActivity+minutes*60_000))
@@ -146,6 +148,7 @@ function fullPlayer(native = true, preview = false) {
   });
   video.getBoundingClientRect = () => ({ top: 0, left: 0, bottom: 200, right: 200, width: 200, height: 200 } as DOMRect);
   document.body.append(video);
+  video.pause = jest.fn(() => Object.defineProperty(video, 'paused', { value: true }));
   return video;
 }
 
@@ -279,4 +282,119 @@ it('keeps public browsing visible in background without extending its authentica
   await advance(15 * 60_000);
   expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
   expect(postCount()).toBe(0); view.unmount();
+});
+
+it('conceals on window blur even while visible and stays concealed through background polling', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  await advance(90_000);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  expect(postCount()).toBe(0);
+  fireEvent(window, new Event('focus')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  view.unmount();
+});
+
+it('does not uncover a pagehide document from visible-state polling before pageshow', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('pagehide'));
+  expect(document.hidden).toBe(false);
+  await advance(30_000);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  fireEvent(window, new Event('pageshow')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('does not conceal private content when focus moves between form controls', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  const input = document.createElement('input'); document.body.append(input);
+  fireEvent(input, new Event('blur', { bubbles: true }));
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  input.remove(); view.unmount();
+});
+
+it('keeps an initially unfocused private document concealed until a focused check succeeds', async () => {
+  jest.mocked(document.hasFocus).mockReturnValue(false);
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  await advance(30_000);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  jest.mocked(document.hasFocus).mockReturnValue(true);
+  fireEvent(window, new Event('focus')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('keeps a frozen document concealed on focus and polling until resume validates it', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(document, new Event('freeze'));
+  fireEvent(window, new Event('focus')); await advance(30_000);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  fireEvent(document, new Event('resume')); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('does not let a request made while blurred uncover the page after focus returns', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  let blurredCheck!: (value: Response) => void, focusedCheck!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { blurredCheck = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { focusedCheck = resolve; }));
+  fireEvent(window, new Event('online')); await settle();
+  fireEvent(window, new Event('focus')); await settle();
+  const valid = () => ({ ok: true, status: 200, json: async () => ({ kind: 'web', session: state() }) } as Response);
+  await act(async () => blurredCheck(valid())); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  await act(async () => focusedCheck(valid())); await settle();
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  view.unmount();
+});
+
+it('does not count blurred-page DOM input as activity or delay expiration', async () => {
+  minutes = 3;
+  jest.mocked(policy.isWebUserActivity).mockReturnValue(true);
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  for (let index = 0; index < 6; index++) { await advance(30_000); fireEvent.wheel(window); }
+  expect(postCount()).toBe(0);
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1); view.unmount();
+});
+
+it('retains native fullscreen playback activity when only window focus moves to native controls', async () => {
+  minutes = 3;
+  const video = fullPlayer();
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  for (let index = 0; index < 8; index++) { video.currentTime += 30; await advance(30_000); }
+  expect(postCount()).toBeGreaterThanOrEqual(7);
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  view.unmount(); video.remove();
+});
+
+it.each(['public', 'desktop'])('does not apply private browser concealment to %s pages', async kind => {
+  if (kind === 'desktop') { desktop = true; document.documentElement.dataset.desktop = 'true'; }
+  const view = render(<IdleSessionLogout privateSite={kind === 'desktop'} />); await settle();
+  fireEvent(window, new Event('blur')); fireEvent(window, new Event('pagehide'));
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+  expect(postCount()).toBe(0); view.unmount();
+});
+
+it('credits intentional PiP on the home screen but expires once its playback pauses', async () => {
+  minutes = 3;
+  const video = fullPlayer();
+  Object.defineProperty(video, 'webkitPresentationMode', { value: 'picture-in-picture' });
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  fireEvent(document, new Event('visibilitychange'));
+  for (let index = 0; index < 12; index++) { video.currentTime += 30; await advance(30_000); }
+  expect(postCount()).toBeGreaterThanOrEqual(10);
+  expect(video.pause).not.toHaveBeenCalled();
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  video.pause(); await advance(3 * 60_000);
+  expect(leaveExpiredWebSession).toHaveBeenCalledTimes(1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  view.unmount(); video.remove();
 });

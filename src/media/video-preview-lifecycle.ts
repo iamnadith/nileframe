@@ -1,5 +1,7 @@
 'use client';
 
+import { WEB_MEDIA_FOREGROUND_READY } from './web-media-lifecycle';
+
 import {
   RefObject,
   startTransition,
@@ -640,6 +642,7 @@ const attachGlobalListeners = () => {
     passive: true,
   });
   document.addEventListener('visibilitychange', onVisibilityOrCapabilityChange);
+  window.addEventListener(WEB_MEDIA_FOREGROUND_READY, onPageShow);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('freeze', onPageHide);
   document.addEventListener('resume', onPageShow);
@@ -674,6 +677,7 @@ const detachGlobalListeners = () => {
     'visibilitychange',
     onVisibilityOrCapabilityChange,
   );
+  window.removeEventListener(WEB_MEDIA_FOREGROUND_READY, onPageShow);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   document.removeEventListener('freeze', onPageHide);
   document.removeEventListener('resume', onPageShow);
