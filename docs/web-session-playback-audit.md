@@ -11,21 +11,41 @@ session check also samples those clocks if media events were coalesced. WebKit
 native fullscreen properties/events are recognized independently of document
 fullscreen and inline element geometry. Preview players are excluded.
 
-Paused, ended, seeking, errored, frozen, background, offscreen-inline and
-Picture-in-Picture WebKit players do not renew activity. Merely opening a video,
+Paused, ended, seeking, errored, frozen, normal background and offscreen-inline
+players do not renew activity. A full player confirmed by the standard PiP,
+WebKit presentation-mode or Document PiP API may renew while backgrounded, only
+while its clock actually advances. Document PiP samples the real clone, not its
+paused source. Pausing PiP stops renewal; absolute expiry and revocation still
+apply. Merely opening a video,
 synthetic events, downloads and polling do not count. No server policy, database
 expiry, timeout preference, absolute lifetime, revocation check or expired-session
 rejection was relaxed. Desktop sessions retain their separate policy.
 
 Private documents and protected pages conceal their content synchronously on
-visibility loss, pagehide and freeze. The opaque session shield is rendered in
-advance, so the page can paint it instead of private content for a subsequent tab
-snapshot. This is an empty, noninteractive background cover, with no additional
-sign-in screen, menu or button. Expiry uses the existing sign-in route.
+window blur, visibility loss, pagehide and freeze. Concealment sets whole-body
+opacity to zero and forces descendants hidden, including portals and dialogs
+which explicitly override inherited visibility. It retains layout/scroll state
+and creates no screen, menu, button or overlay DOM. Expiry uses the existing
+sign-in route.
 Returning content is revealed only by a successful foreground session
 check begun after the latest concealment. Late pre-hide responses and activity
 POST responses cannot reveal it. An expired or changed session discards the old
 document; native full playback is stopped before navigation.
+
+Focus and page suspension are tracked separately from `document.hidden`.
+Background polling cannot reveal a blurred, page-hidden or frozen document
+which the browser still reports visible. A fresh check after focus/pageshow/
+resume is required. Tests first reproduced both missing blur concealment and
+the pagehide/polling uncover race on 553f6fe4.
+
+Normal videos and previews pause on visibility loss or suspension; visible
+inline players also pause on window blur. Capture-phase play/playing listeners
+stop late background restart attempts. Visible native fullscreen is preserved
+when only native controls take focus. Confirmed PiP continues in the background.
+Leaving PiP there pauses playback. Session expiry pauses every player and closes
+PiP without its close handler restarting the original video. After valid
+foreground authorization the preview lifecycle reconciles its current selection.
+This lifecycle does not automatically restart the main video.
 
 Successful web sign-out performs a document navigation before publishing
 anonymous client state. Storage/BroadcastChannel notifications request server
@@ -56,6 +76,17 @@ sign-in button, leaving an empty background cover. Its 28 focused session tests,
 scoped ESLint and Chromium playback/privacy audit pass; the captured concealed
 page is blank. The session and redirect logic is unchanged by that correction.
 
+The subsequent lifecycle and media follow-up passed [CI run 51943215596](https://github.com/iamnadith/nileframe/actions/runs/51943215596):
+342 tests across twenty suites, the complete production build, Chromium,
+WebKit and Firefox browser audits, and a separate actual Chromium native PiP
+API audit. Runtime/test/tool sources match candidate
+c0e7093e20831dbf6a312b6973f2a38ec5923d83. The browser fixtures use real decoding,
+trusted media progress and pause/restart checks, but explicitly simulate page
+lifecycle orderings and native fullscreen presentation. PiP presentation is
+simulated for WebKit/Firefox; the separate Chromium pass uses the actual native
+PiP API. Browser chrome/tab-overview capture and a physical iPhone home screen
+are not exercised by these fixtures. No production data or credentials are used.
+
 A physical iPhone is not exercised by desktop WebKit/Chromium emulation. Browser/OS tab
 thumbnails are browser-owned: web code cannot replace an already cached native
 snapshot or execute while the OS has suspended it. Concealing before background
@@ -66,9 +97,20 @@ snapshot.
 References: [WebKit native-video fullscreen events](https://bugs.webkit.org/show_bug.cgi?id=189052),
 [Apple media events](https://developer.apple.com/documentation/webkitjs/htmlmediaelement).
 
+Browser-owned tab overview captures do not have a standardized pre-capture hook.
+The [Page Visibility working-group discussion](https://github.com/w3c/page-visibility/issues/59)
+documents why tab/app switchers can capture before a page gets a visibility
+event; the [Page Lifecycle guide](https://developer.chrome.com/docs/web-platform/page-lifecycle-api)
+also separates focus, visibility and frozen execution. No website can guarantee
+instant replacement of a browser-owned capture before receiving any event.
+Firefox's own PiP is [not exposed as the same web API](https://github.com/w3c/picture-in-picture/blob/main/implementation-status.md).
+The implementation uses confirmed standard/WebKit/Document PiP state rather
+than guessing that every hidden, playing video is PiP. Consequently Firefox's
+browser-only PiP cannot be promised the same hidden-playback exemption.
+
 Run `node tools/audit-web-session-playback.mjs --baseline=213a37c9` for the prior
 failure and `node tools/audit-web-session-playback.mjs` for the corrected browser
 fixture. Set NILEFRAME_SESSION_TEST_BROWSER=webkit for installed Playwright
-WebKit, or NILEFRAME_SESSION_TEST_BROWSER_PATH for an existing browser executable.
+WebKit, firefox for Firefox, or NILEFRAME_SESSION_TEST_BROWSER_PATH for an existing browser executable.
 The audit uses a generated silent test-pattern video and a disposable loopback
 server; it does not access production accounts, settings or media.

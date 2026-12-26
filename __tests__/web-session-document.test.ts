@@ -42,3 +42,18 @@ it('stops native fullscreen playback and keeps the sign-in shield visible while 
     expect(reload).toHaveBeenCalledTimes(1);
   } finally { Reflect.deleteProperty(globalThis,'window');Reflect.deleteProperty(globalThis,'document'); }
 });
+
+it('stops every normal and preview player and exits Safari PiP before background navigation', () => {
+  const pauseMain=jest.fn(),pausePreview=jest.fn(),pausePiP=jest.fn(),exitPiP=jest.fn(),reload=jest.fn();
+  const root={style:{visibility:''},dataset:{} as Record<string,string>};
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:root,
+    querySelectorAll:()=>[{pause:pauseMain},{pause:pausePreview},{pause:pausePiP,
+      webkitPresentationMode:'picture-in-picture',webkitSetPresentationMode:exitPiP}]}});
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{href:'https://panel.test/full',reload},addEventListener:jest.fn()}});
+  try {
+    leaveExpiredWebSession('https://panel.test/full');
+    expect(pauseMain).toHaveBeenCalledTimes(1);expect(pausePreview).toHaveBeenCalledTimes(1);
+    expect(pausePiP).toHaveBeenCalledTimes(1);expect(exitPiP).toHaveBeenCalledWith('inline');
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally { Reflect.deleteProperty(globalThis,'window');Reflect.deleteProperty(globalThis,'document'); }
+});

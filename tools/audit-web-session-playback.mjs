@@ -8,12 +8,13 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
-import { chromium, webkit } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 
 const root = resolve(import.meta.dirname, '..'), require = createRequire(import.meta.url);
 const folder = join(root, 'scratch', 'web-session-playback-' + randomUUID());
 await mkdir(folder, { recursive: true });
 const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11);
+const nativePiP = process.env.NILEFRAME_TEST_NATIVE_PIP === '1';
 if (baseline) assert.match(baseline, /^[a-f0-9]{7,40}$/);
 const media = join(folder, 'fixture.mp4');
 const ffmpeg = spawnSync(require('ffmpeg-static'), ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
@@ -40,6 +41,10 @@ const realFetch=window.fetch.bind(window);window.fetch=async(input,init)=>{
 };
 createRoot(document.getElementById('app')).render(<Idle privateSite/>);
 document.getElementById('play').onclick=()=>document.querySelector('video').play();
+document.getElementById('pip').onclick=async()=>{
+ try{await document.querySelector('video').requestPictureInPicture();window.fixturePiP=true;}
+ catch(error){window.fixturePiPError=error.message;}
+};
 `, resolveDir: root, loader: 'tsx' }, outfile: join(folder, 'fixture.js'), bundle: true, platform: 'browser',
 jsx: 'automatic', alias: aliases, define: { 'process.env.NODE_ENV': '"production"' } });
 const allCss = await readFile(join(root, 'tailwind.css'), 'utf8');
@@ -88,21 +93,26 @@ const server = createServer(async (request, response) => {
   if (path.pathname === '/sign-in') { response.end('<h1>Sign in</h1>'); return; }
   if (path.pathname === '/control') { response.end('<title>Other tab</title>'); return; }
   response.end(`<!doctype html><style>${css}body{margin:0;background:white;color:black;font:16px sans-serif}
-    [data-web-session-shield]{background:white;color:black}video{width:320px;height:180px}</style>
+    video{width:320px;height:180px}</style>
     <h1 id="private-content">PRIVATE FIXTURE CONTENT</h1><button id="play">Play full video</button>
-    <video data-web-session-player="true" muted playsinline controls src="/fixture.mp4"></video>
+    <button id="pip">Picture in Picture</button>
+    <div id="private-overlay" style="visibility:visible!important;position:fixed;right:0;top:0">PRIVATE PORTAL</div>
+    <dialog id="private-dialog" style="visibility:visible">PRIVATE DIALOG</dialog>
+    <video data-web-session-player="true" muted playsinline controls loop src="/fixture.mp4"></video>
     <div id="app"></div><script>window.fixtureServerNow=${now()}</script><script src="/fixture.js"></script>`);
 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 const origin = `http://127.0.0.1:${server.address().port}`;
-const selected = process.env.NILEFRAME_SESSION_TEST_BROWSER === 'webkit' ? webkit : chromium;
+const engine = process.env.NILEFRAME_SESSION_TEST_BROWSER || 'chromium';
+const selected = { chromium, firefox, webkit }[engine];
+assert.ok(selected, 'Select chromium, firefox or webkit');
 const executablePath = process.env.NILEFRAME_SESSION_TEST_BROWSER_PATH || (existsSync(selected.executablePath())
   ? selected.executablePath() : process.platform === 'win32' && selected === chromium
     ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : selected.executablePath());
 let browser;
 try {
-  browser = await selected.launch({ headless: true, executablePath });
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  browser = await selected.launch({ headless: process.env.NILEFRAME_TEST_HEADFUL !== '1', executablePath });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: selected !== firefox && !nativePiP, hasTouch: true });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/start'); await page.waitForFunction(() => typeof window.setFixtureTime === 'function');
@@ -129,15 +139,88 @@ try {
     assert.equal(valid(), false);
     console.log(JSON.stringify({ reproduced: true, baseline, observedPlaybackPosts: 0, expiredWhileVideoAdvanced: true, folder }));
   } else {
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await page.locator('video').evaluate(video => video.paused), false);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     for (let index = 0; index < 6; index++) {
       const previous = await page.evaluate(() => window.fixturePosts);
       await advance(120_000);
       await page.waitForFunction(previous => window.fixturePosts > previous, previous, { timeout: 5000 });
       assert.ok(valid());
     }
-    await page.evaluate(() => document.querySelector('video').pause());
+    // Use actual native PiP when requested, otherwise simulate presentation
+    // state while keeping decoding/progress/pause real in every engine.
+    await page.evaluate(() => {
+      const video = document.querySelector('video');
+      Object.defineProperty(video, 'webkitDisplayingFullscreen', { configurable: true, value: false });
+    });
+    if (nativePiP) {
+      await page.click('#pip');
+      await page.waitForFunction(() => window.fixturePiP || window.fixturePiPError);
+      assert.equal(await page.evaluate(() => window.fixturePiPError), undefined);
+      assert.equal(await page.evaluate(() => document.pictureInPictureElement === document.querySelector('video')), true);
+    } else await page.evaluate(() => {
+      Object.defineProperty(document.querySelector('video'), 'webkitPresentationMode', { configurable: true, value: 'picture-in-picture' });
+    });
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    for (let index = 0; index < 3; index++) {
+      const previous = await page.evaluate(() => window.fixturePosts);
+      await advance(120_000);
+      await page.waitForFunction(previous => window.fixturePosts > previous, previous, { timeout: 5000 });
+      assert.ok(valid());
+      assert.equal(await page.locator('video').evaluate(video => video.paused), false);
+    }
+    if (nativePiP) await page.evaluate(() => document.exitPictureInPicture());
+    else await page.evaluate(() => {
+      Object.defineProperty(document.querySelector('video'), 'webkitPresentationMode', { value: 'inline' });
+      document.querySelector('video').dispatchEvent(new Event('webkitpresentationmodechanged'));
+    });
+    assert.equal(await page.locator('video').evaluate(video => video.paused), true);
     await page.screenshot({ path: join(folder, 'playing-session.png') });
-    await page.goto(origin + '/private'); await page.waitForTimeout(300);
+    await page.goto(origin + '/start'); await page.waitForTimeout(300);
+    await page.click('#play');
+    await page.waitForFunction(() => !document.querySelector('video').paused);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await page.locator('video').evaluate(video => video.paused), true);
+    await page.evaluate(() => document.querySelector('video').play().catch(() => undefined));
+    assert.equal(await page.locator('video').evaluate(video => video.paused), true);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+    // Exercise early window blur while the document STILL reports visible.
+    // Polling must not uncover it. Browser chrome/tab-switcher UI itself is not
+    // controllable by Playwright; these lifecycle orderings are explicit.
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      assert.equal(await page.evaluate(() => document.hidden), false);
+      await advance(15_000);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0');
+      if (cycle === 0) {
+        await page.evaluate(() => document.querySelector('dialog').showModal());
+        assert.equal(await page.locator('dialog').evaluate(element => getComputedStyle(element).visibility), 'hidden');
+        await page.screenshot({ path: join(folder, 'private-blurred-portals.png') });
+        await page.evaluate(() => document.querySelector('dialog').close());
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+      assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0');
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+    await page.evaluate(() => document.dispatchEvent(new Event('freeze')));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0');
+    await page.evaluate(() => document.dispatchEvent(new Event('resume')));
+    await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -159,6 +242,10 @@ try {
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, browser: selected.name(), nativeEligibilitySimulated: true,
       nativeMediaEventsReal: true, playbackMinutesSimulated: 12, backgroundShield: true,
+      blurWhileVisible: true, backgroundPollingConcealed: true, privatePortalsConcealed: true,
+      pagehideAndFreeze: true, lifecycleOrderingsSimulated: true,
+      normalVideoPaused: true, lateRestartBlocked: true, pictureInPictureMinutesSimulated: 6,
+      pictureInPictureEligibilitySimulated: !nativePiP, nativePictureInPictureReal: nativePiP,
       crossTabSignOut: true, inactivityAfterPlayback: true, checks, folder }));
   }
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

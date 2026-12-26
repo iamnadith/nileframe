@@ -1,5 +1,7 @@
 'use client';
 
+import { isWebMediaSuppressed, WEB_MEDIA_BACKGROUND, WEB_MEDIA_FOREGROUND_READY } from './web-media-lifecycle';
+
 import {
   RefObject,
   startTransition,
@@ -256,7 +258,7 @@ const updateActivePreviews = (
     : false;
   if (
     !capabilities ||
-    document.hidden
+    isWebMediaSuppressed()
   ) {
     mountedEntries.forEach(entry => {
       entry.isPrepared = false;
@@ -553,7 +555,7 @@ const onPageHide = () => {
 };
 
 const onPageShow = () => {
-  if (document.hidden) { return; }
+  if (isWebMediaSuppressed()) { return; }
   cancelScheduledViewportRefresh();
   // Native fullscreen can end while the document is suspended without an
   // exit event. Reconcile that flag before refilling the decoder queue.
@@ -640,6 +642,8 @@ const attachGlobalListeners = () => {
     passive: true,
   });
   document.addEventListener('visibilitychange', onVisibilityOrCapabilityChange);
+  window.addEventListener(WEB_MEDIA_BACKGROUND, onPageHide);
+  window.addEventListener(WEB_MEDIA_FOREGROUND_READY, onPageShow);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('freeze', onPageHide);
   document.addEventListener('resume', onPageShow);
@@ -674,6 +678,8 @@ const detachGlobalListeners = () => {
     'visibilitychange',
     onVisibilityOrCapabilityChange,
   );
+  window.removeEventListener(WEB_MEDIA_FOREGROUND_READY, onPageShow);
+  window.removeEventListener(WEB_MEDIA_BACKGROUND, onPageHide);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   document.removeEventListener('freeze', onPageHide);
   document.removeEventListener('resume', onPageShow);

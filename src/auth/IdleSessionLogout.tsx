@@ -5,7 +5,7 @@ import { isPathProtected } from '@/app/path';
 import { useAppState } from '@/app/AppState';
 import { leaveExpiredWebSession } from './web-session-document';
 import { observeWebSessionPlayback } from './web-session-playback';
-import WebSessionShield, { concealWebSessionDocument, revealWebSessionDocument, webSessionConcealEpoch } from './WebSessionShield';
+import WebSessionShield, { concealWebSessionDocument, isWebSessionForeground, revealWebSessionDocument, webSessionConcealEpoch } from './WebSessionShield';
 import { WEB_SESSION_CHANGED } from './web-session-events';
 import { isPathAllowedWithoutSessionInPrivateMode } from './site-access-routes';
 import { isWebUserActivity, isWebSessionState, webSessionDeadline, WEB_ACTIVITY_INTERVAL_MS, WEB_SESSION_ENDPOINT,
@@ -66,7 +66,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       playback ??= observeWebSessionPlayback(recordActivity);
       if (now() >= webSessionDeadline(value, latest())) logout();
       else {
-        if (reveal && !document.hidden) revealWebSessionDocument();
+        if (reveal && isWebSessionForeground()) revealWebSessionDocument();
         schedule();
       }
     };
@@ -79,7 +79,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       if (session && now() >= webSessionDeadline(session, latest())) { logout(); return; }
       if (checking) { checkAgain = true; return; }
       checking = true;
-      const visibleAtStart = !document.hidden;
+      const foregroundAtStart = isWebSessionForeground();
       const epoch = webSessionConcealEpoch();
       // Keep the deadline armed even while a slow request is in flight.
       schedule();
@@ -91,7 +91,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         const data = await response.json();
         if (data.kind === 'desktop') { desktop = true; clearTimeout(timer); revealWebSessionDocument(); return; }
         if (!isWebSessionState(data.session)) throw new Error();
-        accept(data.session, visibleAtStart && epoch === webSessionConcealEpoch());
+        accept(data.session, foregroundAtStart && epoch === webSessionConcealEpoch());
       } catch {
         if (session && now() >= webSessionDeadline(session, latest())) logout();
         else schedule(true);
@@ -125,8 +125,8 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
           flushTimer = setTimeout(() => { void flush(); }, WEB_ACTIVITY_INTERVAL_MS);
       }
     }
-    function recordActivity() {
-      if (!session || disposed || desktop || loggingOut || document.hidden) return;
+    function recordActivity(pictureInPicture = false) {
+      if (!session || disposed || desktop || loggingOut || document.hidden && !pictureInPicture) return;
       // Checking comes before recording: returning after expiry is never activity.
       if (now() >= webSessionDeadline(session, latest())) { logout(); return; }
       latestInput = now(); inputVersion++;
@@ -134,7 +134,9 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       if (Date.now() - lastPost >= WEB_ACTIVITY_INTERVAL_MS) void flush();
       else flushTimer ??= setTimeout(() => { flushLocal(); void flush(); }, WEB_ACTIVITY_INTERVAL_MS - (Date.now() - lastPost));
     }
-    const record = (event: Event) => { if (isWebUserActivity(event)) recordActivity(); };
+    const record = (event: Event) => {
+      if (isWebSessionForeground() && isWebUserActivity(event)) recordActivity();
+    };
     const hide = () => {
       flushLocal();
       if (!session || desktop || loggingOut || inputVersion === savedVersion) return;
@@ -157,6 +159,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     void check();
     ACTIVITY_EVENTS.forEach(event => window.addEventListener(event, record, { passive: true }));
     document.addEventListener('visibilitychange', visibility);
+    document.addEventListener('resume', resume);
     window.addEventListener('pagehide', hide);
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
@@ -168,6 +171,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       playback?.dispose(); hide(); disposed = true; controller.abort(); clearTimeout(timer); clearTimeout(flushTimer);
       ACTIVITY_EVENTS.forEach(event => window.removeEventListener(event, record));
       document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('resume', resume);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('focus', resume);

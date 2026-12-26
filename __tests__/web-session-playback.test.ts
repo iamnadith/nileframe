@@ -40,7 +40,7 @@ it.each(['webkitDisplayingFullscreen', 'webkitPresentationMode', 'document'])('r
     else Reflect.deleteProperty(document, 'fullscreenElement');
   }
 });
-it.each(['paused', 'ended', 'seeking', 'hidden', 'offscreen', 'removed', 'preview', 'invisible', 'pip', 'buffering'])('ignores %s players', kind => {
+it.each(['paused', 'ended', 'seeking', 'hidden', 'offscreen', 'removed', 'preview', 'invisible', 'buffering'])('ignores %s players', kind => {
   const video = player();
   if (['paused', 'ended', 'seeking'].includes(kind)) Object.defineProperty(video, kind, { value: true });
   if (kind === 'hidden') Object.defineProperty(document, 'hidden', { configurable: true, value: true });
@@ -48,10 +48,39 @@ it.each(['paused', 'ended', 'seeking', 'hidden', 'offscreen', 'removed', 'previe
   if (kind === 'removed') video.remove();
   if (kind === 'preview') { delete video.dataset.webSessionPlayer; video.dataset.mediaPreviewPlayer = 'true'; }
   if (kind === 'invisible') video.style.visibility = 'hidden';
-  if (kind === 'pip') Object.defineProperty(video, 'webkitPresentationMode', { value: 'picture-in-picture' });
   if (kind === 'buffering') Object.defineProperty(video, 'readyState', { value: 1 });
   const activity = jest.fn(), watcher = observeWebSessionPlayback(activity);
   tick(video, watcher); expect(activity).not.toHaveBeenCalled(); watcher.dispose();
+});
+
+it.each(['standard', 'webkit'])('credits advancing %s PiP while hidden, but not paused or frozen PiP', type => {
+  const video = player();
+  if (type === 'standard') Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: video });
+  else Object.defineProperty(video, 'webkitPresentationMode', { configurable: true, value: 'picture-in-picture' });
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  const activity = jest.fn(), watcher = observeWebSessionPlayback(activity);
+  tick(video, watcher); expect(activity).toHaveBeenCalledWith(true);
+  activity.mockClear(); tick(video, watcher, 0); expect(activity).not.toHaveBeenCalled();
+  Object.defineProperty(video, 'paused', { value: true });
+  tick(video, watcher); expect(activity).not.toHaveBeenCalled();
+  watcher.dispose();
+  Reflect.deleteProperty(document, 'pictureInPictureElement');
+});
+
+it('samples the actual Document PiP clone rather than the paused source in the background page', () => {
+  const source = player(); Object.defineProperty(source, 'paused', { value: true });
+  const frame = document.createElement('iframe'); document.body.append(frame);
+  const pipWindow = frame.contentWindow!, clone = pipWindow.document.createElement('video');
+  clone.dataset.webSessionPlayer = 'true'; clone.src = '/test.mp4';
+  pipWindow.document.body.append(clone);
+  Object.defineProperties(clone, { paused: { value: false }, readyState: { value: 3 },
+    currentTime: { configurable: true, writable: true, value: 0 } });
+  Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: { window: pipWindow } });
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  const activity = jest.fn(), watcher = observeWebSessionPlayback(activity);
+  tick(clone, watcher); expect(activity).toHaveBeenCalledTimes(1);
+  expect(activity).toHaveBeenCalledWith(true);
+  watcher.dispose(); Reflect.deleteProperty(window, 'documentPictureInPicture');
 });
 it('rejects source switches and seek jumps instead of mistaking them for ongoing playback', () => {
   const video = player(), activity = jest.fn(), watcher = observeWebSessionPlayback(activity);
