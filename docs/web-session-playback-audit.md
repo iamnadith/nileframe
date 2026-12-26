@@ -20,7 +20,9 @@ rejection was relaxed. Desktop sessions retain their separate policy.
 Private documents and protected pages conceal their content synchronously on
 visibility loss, pagehide and freeze. The opaque session shield is rendered in
 advance, so the page can paint it instead of private content for a subsequent tab
-snapshot. Returning content is revealed only by a successful foreground session
+snapshot. This is an empty, noninteractive background cover, with no additional
+sign-in screen, menu or button. Expiry uses the existing sign-in route.
+Returning content is revealed only by a successful foreground session
 check begun after the latest concealment. Late pre-hide responses and activity
 POST responses cannot reveal it. An expired or changed session discards the old
 document; native full playback is stopped before navigation.
@@ -47,8 +49,12 @@ corrected Chromium and WebKit browser audits. Both browser audits use real
 decoded video and native media events with the native fullscreen eligibility
 property simulated; they also verify background concealment, cross-tab sign-out
 and inactivity expiry after playback stops. No production data or credentials
-are used. The published runtime sources match the validated candidate
-9cd18bc4a325534e67a8f4f37f8d1b19ffd05533.
+are used. That validation covers the original session fix in 90d2e923, whose
+runtime sources match candidate 9cd18bc4a325534e67a8f4f37f8d1b19ffd05533.
+The subsequent presentation-only correction removes the fallback text and
+sign-in button, leaving an empty background cover. Its 28 focused session tests,
+scoped ESLint and Chromium playback/privacy audit pass; the captured concealed
+page is blank. The session and redirect logic is unchanged by that correction.
 
 A physical iPhone is not exercised by desktop WebKit/Chromium emulation. Browser/OS tab
 thumbnails are browser-owned: web code cannot replace an already cached native

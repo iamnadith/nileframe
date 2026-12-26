@@ -28,14 +28,12 @@ html {
   position: fixed;
   inset: 0;
   z-index: 2147483647;
-  align-items: center;
-  justify-content: center;
 }
 html[data-web-session-concealed='true'] body {
   visibility: hidden;
 }
 html[data-web-session-concealed='true'] [data-web-session-shield] {
-  display: flex;
+  display: block;
   visibility: visible;
 }
 
