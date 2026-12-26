@@ -115,8 +115,31 @@ try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: selected !== firefox && !nativePiP, hasTouch: true });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  if (!baseline) await page.addInitScript(() => {
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+    Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined });
+  });
   await page.goto(origin + '/start'); await page.waitForFunction(() => typeof window.setFixtureTime === 'function');
   await page.waitForTimeout(300);
+  if (!baseline) {
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
+    await page.reload(); await page.waitForFunction(() => typeof window.setFixtureTime === 'function');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
+    // A failed return check must re-authorize through a real document request,
+    // not retain the opaque page forever or keep reloading on a fresh page.
+    await page.route('**/api/v1/account/session', route => route.fulfill({ status: 503, body: '' }), { times: 1 });
+    const reloaded = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'));
+    });
+    await reloaded; await page.waitForLoadState();
+    await page.waitForFunction(() => typeof window.setFixtureTime === 'function');
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
+    assert.equal(await page.locator('#private-content').evaluate(element => getComputedStyle(element).visibility), 'visible');
+    await page.screenshot({ path: join(folder, 'visible-after-refresh.png') });
+  }
   await page.click('#play');
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.3);
   // This exercises the iOS eligibility branch with REAL trusted media progress;
@@ -192,10 +215,15 @@ try {
     // Exercise early window blur while the document STILL reports visible.
     // Polling must not uncover it. Browser chrome/tab-switcher UI itself is not
     // controllable by Playwright; these lifecycle orderings are explicit.
-    for (let cycle = 0; cycle < 3; cycle++) {
-      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    const hideTimes = [], revealTimes = [];
+    for (let cycle = 0; cycle < 9; cycle++) {
+      hideTimes.push(await page.evaluate(() => {
+        const start = performance.now(); window.dispatchEvent(new Event('blur'));
+        if (getComputedStyle(document.body).opacity !== '0') throw new Error('Hide was not synchronous');
+        return performance.now() - start;
+      }));
       assert.equal(await page.evaluate(() => document.hidden), false);
-      await advance(15_000);
+      await advance(10_000);
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await page.waitForTimeout(100);
       assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0');
@@ -205,10 +233,20 @@ try {
         await page.screenshot({ path: join(folder, 'private-blurred-portals.png') });
         await page.evaluate(() => document.querySelector('dialog').close());
       }
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const event = ['focus', 'visibilitychange', 'pageshow'][cycle % 3];
+      revealTimes.push(await page.evaluate(event => new Promise((resolve, reject) => {
+        const start = performance.now();
+        const timer = setTimeout(() => reject(new Error('Return did not reveal')), 3000);
+        window.addEventListener('media-panel:web-media-foreground-ready', () => {
+          clearTimeout(timer); resolve(performance.now() - start);
+        }, { once: true });
+        (event === 'visibilitychange' ? document : window).dispatchEvent(new Event(event));
+      }), event));
       await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
       assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
     }
+    assert.ok(Math.max(...hideTimes) < 100, 'Fixture hide must remain synchronous');
+    assert.ok(Math.max(...revealTimes) < 1000, 'Fixture reveal must not add an artificial wait');
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.waitForTimeout(100);
@@ -220,6 +258,11 @@ try {
     await page.waitForTimeout(100);
     assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0');
     await page.evaluate(() => document.dispatchEvent(new Event('resume')));
+    await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('pagehide'));
+    });
+    await page.locator('html').click({ position: { x: 2, y: 2 } });
     await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: true });
@@ -244,6 +287,9 @@ try {
       nativeMediaEventsReal: true, playbackMinutesSimulated: 12, backgroundShield: true,
       blurWhileVisible: true, backgroundPollingConcealed: true, privatePortalsConcealed: true,
       pagehideAndFreeze: true, lifecycleOrderingsSimulated: true,
+      refreshedWithHasFocusFalse: true, missingAbortSignalStatics: true,
+      visibleReturnWithoutFocus: true, failedReturnReloads: true, trustedInputRecovery: true,
+      hideMilliseconds: hideTimes, revealMilliseconds: revealTimes,
       normalVideoPaused: true, lateRestartBlocked: true, pictureInPictureMinutesSimulated: 6,
       pictureInPictureEligibilitySimulated: !nativePiP, nativePictureInPictureReal: nativePiP,
       crossTabSignOut: true, inactivityAfterPlayback: true, checks, folder }));

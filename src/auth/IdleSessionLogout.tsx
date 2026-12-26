@@ -6,7 +6,7 @@ import { useAppState } from '@/app/AppState';
 import { leaveExpiredWebSession } from './web-session-document';
 import { observeWebSessionPlayback } from './web-session-playback';
 import WebSessionShield, { concealWebSessionDocument, isWebSessionForeground, revealWebSessionDocument, webSessionConcealEpoch } from './WebSessionShield';
-import { WEB_SESSION_CHANGED } from './web-session-events';
+import { WEB_SESSION_CHANGED, WEB_SESSION_RESUME_REQUESTED } from './web-session-events';
 import { isPathAllowedWithoutSessionInPrivateMode } from './site-access-routes';
 import { isWebUserActivity, isWebSessionState, webSessionDeadline, WEB_ACTIVITY_INTERVAL_MS, WEB_SESSION_ENDPOINT,
   WEB_SESSION_POLICY_CHANGED, type WebSessionState } from './web-session-policy';
@@ -25,11 +25,34 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     let session: WebSessionState | undefined;
     let offset = 0, latestInput = 0, inputVersion = 0, savedVersion = 0;
     let lastPost = -Infinity, lastLocalWrite = -Infinity;
-    let disposed = false, desktop = false, loggingOut = false, checking = false, posting = false;
-    let checkAgain = false;
+    let disposed = false, desktop = false, loggingOut = false, posting = false;
+    let checkSequence = 0;
+    let activeCheck: { version: number; foreground: boolean; epoch: number; abort: () => void } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined, flushTimer: ReturnType<typeof setTimeout> | undefined;
     let playback: ReturnType<typeof observeWebSessionPlayback> | undefined;
     const controller = new AbortController();
+    const requestSession = (init: RequestInit = {}) => {
+      const requestController = new AbortController();
+      let rejectAbort!: (error: Error) => void;
+      const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+      const abort = () => {
+        requestController.abort();
+        rejectAbort(new Error('Session request interrupted'));
+      };
+      controller.signal.addEventListener('abort', abort, { once: true });
+      const timeout = setTimeout(abort, 10_000);
+      // Support older Safari without AbortSignal.any/timeout. The deadline
+      // covers both headers and JSON and also bounds an unresponsive fetch.
+      const response = (async () => {
+        const response = await fetch(WEB_SESSION_ENDPOINT, { ...init, credentials: 'same-origin',
+          cache: 'no-store', signal: requestController.signal });
+        return { response, data: response.ok ? await response.json() : undefined };
+      })();
+      return { abort, result: Promise.race([response, aborted]).finally(() => {
+        clearTimeout(timeout);
+        controller.signal.removeEventListener('abort', abort);
+      }) };
+    };
     const now = () => Date.now() - offset;
     const sharedActivity = () => {
       if (!session) return 0;
@@ -70,34 +93,49 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         schedule();
       }
     };
-    async function check() {
+    async function check(force = false) {
       if (disposed || loggingOut || desktop) return;
       // Native video controls do not generate window pointer/keyboard input.
       // The existing timer also samples clocks if media events were coalesced.
       playback?.sample();
       if (loggingOut) return;
       if (session && now() >= webSessionDeadline(session, latest())) { logout(); return; }
-      if (checking) { checkAgain = true; return; }
-      checking = true;
       const foregroundAtStart = isWebSessionForeground();
       const epoch = webSessionConcealEpoch();
+      if (activeCheck) {
+        if (!force && (!foregroundAtStart || activeCheck.foreground && activeCheck.epoch === epoch)) {
+          return;
+        }
+        // A current return must not wait behind a suspended/pre-hide request.
+        activeCheck.abort();
+      }
+      const version = ++checkSequence;
+      const request = requestSession();
+      activeCheck = { version, foreground: foregroundAtStart, epoch, abort: request.abort };
       // Keep the deadline armed even while a slow request is in flight.
       schedule();
       try {
-        const response = await fetch(WEB_SESSION_ENDPOINT, { credentials: 'same-origin', cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) });
+        const { response, data } = await request.result;
+        if (disposed || activeCheck?.version !== version) return;
         if (response.status === 401) { logout(); return; }
         if (!response.ok) throw new Error();
-        const data = await response.json();
         if (data.kind === 'desktop') { desktop = true; clearTimeout(timer); revealWebSessionDocument(); return; }
         if (!isWebSessionState(data.session)) throw new Error();
         accept(data.session, foregroundAtStart && epoch === webSessionConcealEpoch());
       } catch {
+        if (disposed || activeCheck?.version !== version) return;
         if (session && now() >= webSessionDeadline(session, latest())) logout();
+        else if (privateContent && isWebSessionForeground() &&
+          document.documentElement.dataset.webSessionConcealed === 'true') {
+          // Re-authorize the document on failure instead of an endless blank
+          // screen. This navigation never clears or revokes a valid cookie.
+          logout();
+        }
         else schedule(true);
       } finally {
-        checking = false;
-        if (checkAgain) { checkAgain = false; void check(); }
+        if (activeCheck?.version === version) {
+          activeCheck = undefined;
+        }
       }
     }
     async function flush() {
@@ -109,12 +147,10 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       if (elapsedMs > 60_000) return;
       posting = true; lastPost = Date.now();
       try {
-        const response = await fetch(WEB_SESSION_ENDPOINT, { method: 'POST', credentials: 'same-origin',
-          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]), keepalive: true,
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ elapsedMs }) });
+        const { response, data } = await requestSession({ method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ elapsedMs }) }).result;
         if (response.status === 401) { logout(); return; }
         if (!response.ok) throw new Error();
-        const data = await response.json();
         savedVersion = version;
         if (!isWebSessionState(data.session)) throw new Error();
         accept(data.session);
@@ -148,9 +184,10 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       } else void flush();
     };
     const resume = () => { if (!document.hidden) void check(); };
+    const policyChanged = () => { if (!document.hidden) void check(true); };
     const changed = () => {
       if (privateContent && !desktop) concealWebSessionDocument();
-      void check();
+      void check(true);
     };
     const storage = (event: StorageEvent) => { if (event.key === WEB_SESSION_CHANGED) changed(); };
     let channel: BroadcastChannel | undefined;
@@ -164,7 +201,8 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
     window.addEventListener('online', resume);
-    window.addEventListener(WEB_SESSION_POLICY_CHANGED, resume);
+    window.addEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
+    window.addEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
     window.addEventListener(WEB_SESSION_CHANGED, changed);
     window.addEventListener('storage', storage);
     return () => {
@@ -176,7 +214,8 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('focus', resume);
       window.removeEventListener('online', resume);
-      window.removeEventListener(WEB_SESSION_POLICY_CHANGED, resume);
+      window.removeEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
+      window.removeEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
       window.removeEventListener(WEB_SESSION_CHANGED, changed);
       window.removeEventListener('storage', storage);
       channel?.close();
