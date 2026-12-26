@@ -26,7 +26,6 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     let offset = 0, latestInput = 0, inputVersion = 0, savedVersion = 0;
     let lastPost = -Infinity, lastLocalWrite = -Infinity;
     let disposed = false, desktop = false, loggingOut = false, posting = false;
-    let checkAgain = false;
     let checkSequence = 0;
     let activeCheck: { version: number; foreground: boolean; epoch: number; abort: () => void } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined, flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,7 +93,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         schedule();
       }
     };
-    async function check() {
+    async function check(force = false) {
       if (disposed || loggingOut || desktop) return;
       // Native video controls do not generate window pointer/keyboard input.
       // The existing timer also samples clocks if media events were coalesced.
@@ -104,13 +103,12 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       const foregroundAtStart = isWebSessionForeground();
       const epoch = webSessionConcealEpoch();
       if (activeCheck) {
-        if (!foregroundAtStart || activeCheck.foreground && activeCheck.epoch === epoch) {
-          checkAgain = true; return;
+        if (!force && (!foregroundAtStart || activeCheck.foreground && activeCheck.epoch === epoch)) {
+          return;
         }
         // A current return must not wait behind a suspended/pre-hide request.
         activeCheck.abort();
       }
-      checkAgain = false;
       const version = ++checkSequence;
       const request = requestSession();
       activeCheck = { version, foreground: foregroundAtStart, epoch, abort: request.abort };
@@ -137,7 +135,6 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       } finally {
         if (activeCheck?.version === version) {
           activeCheck = undefined;
-          if (checkAgain) { checkAgain = false; void check(); }
         }
       }
     }
@@ -187,9 +184,10 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       } else void flush();
     };
     const resume = () => { if (!document.hidden) void check(); };
+    const policyChanged = () => { if (!document.hidden) void check(true); };
     const changed = () => {
       if (privateContent && !desktop) concealWebSessionDocument();
-      void check();
+      void check(true);
     };
     const storage = (event: StorageEvent) => { if (event.key === WEB_SESSION_CHANGED) changed(); };
     let channel: BroadcastChannel | undefined;
@@ -203,7 +201,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
     window.addEventListener('online', resume);
-    window.addEventListener(WEB_SESSION_POLICY_CHANGED, resume);
+    window.addEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
     window.addEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
     window.addEventListener(WEB_SESSION_CHANGED, changed);
     window.addEventListener('storage', storage);
@@ -216,7 +214,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('focus', resume);
       window.removeEventListener('online', resume);
-      window.removeEventListener(WEB_SESSION_POLICY_CHANGED, resume);
+      window.removeEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
       window.removeEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
       window.removeEventListener(WEB_SESSION_CHANGED, changed);
       window.removeEventListener('storage', storage);

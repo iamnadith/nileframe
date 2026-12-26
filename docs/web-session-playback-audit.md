@@ -53,6 +53,9 @@ cannot reveal or discard the current document. A failed/hung private return
 check re-authorizes with a full document request instead of keeping an endless
 blank page. That request never clears a valid session cookie. Hide is synchronous
 and normal reveal has no artificial delay beyond authorization.
+Duplicate focus/visibility/pageshow bursts share the current check instead of
+queuing another request; explicit session/policy changes still force fresh
+authorization.
 
 Normal videos and previews pause on visibility loss or suspension; visible
 inline players also pause on window blur. Capture-phase play/playing listeners

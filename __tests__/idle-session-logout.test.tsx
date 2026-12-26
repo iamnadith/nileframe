@@ -438,6 +438,22 @@ it('starts a fresh return check immediately instead of waiting for an older hung
   expect(leaveExpiredWebSession).not.toHaveBeenCalled(); view.unmount();
 });
 
+it('coalesces focus/visibility/pageshow bursts into one current foreground check', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
+  let resolve!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const before = fetchMock.mock.calls.length;
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('focus')); fireEvent(window, new Event('pageshow'));
+  fireEvent(document, new Event('resume')); await settle();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+  await act(async () => resolve({ ok: true, status: 200, json: async () => ({ kind: 'web', session: state() }) } as Response));
+  await settle();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined(); view.unmount();
+});
+
 it('recovers with trusted input when no browser return events arrive', async () => {
   const view = render(<IdleSessionLogout privateSite />); await settle();
   fireEvent(window, new Event('blur')); fireEvent(window, new Event('pagehide'));
