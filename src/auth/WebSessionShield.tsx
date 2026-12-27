@@ -72,7 +72,10 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       pageSuspended = true;
       conceal();
     };
-    const resume = () => activate();
+    const resume = (event?: Event) => {
+      if (event?.type === 'pageshow' && (event as PageTransitionEvent).persisted === false) return;
+      activate();
+    };
     const interact = (event: Event) => {
       if (document.hidden || !isWebUserActivity(event)) return;
       if (isWebSessionForeground() && document.documentElement.dataset.webSessionConcealed !== 'true' &&

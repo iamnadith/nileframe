@@ -28,6 +28,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     let disposed = false, desktop = false, loggingOut = false, posting = false;
     let checkSequence = 0;
     let verifiedForegroundEpoch = -1;
+    let verifiedForegroundAt = -Infinity;
     let activeCheck: { version: number; foreground: boolean; epoch: number; abort: () => void } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined, flushTimer: ReturnType<typeof setTimeout> | undefined;
     let playback: ReturnType<typeof observeWebSessionPlayback> | undefined;
@@ -107,7 +108,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       const needsReturnValidation = root.dataset.tabAway === 'true' ||
         root.dataset.webSessionConcealed === 'true' || root.dataset.webMediaBackgrounded === 'true';
       if (returning && !force && foregroundAtStart && !needsReturnValidation &&
-        verifiedForegroundEpoch === epoch) return;
+        verifiedForegroundEpoch === epoch && Date.now() - verifiedForegroundAt < 250) return;
       if (activeCheck) {
         if (!force && (!foregroundAtStart || activeCheck.foreground && activeCheck.epoch === epoch)) {
           return;
@@ -127,9 +128,13 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         if (!response.ok) throw new Error();
         if (data.kind === 'desktop') { desktop = true; clearTimeout(timer); revealWebSessionDocument(); return; }
         if (!isWebSessionState(data.session)) throw new Error();
-        const verifiedCurrentReturn = foregroundAtStart && epoch === webSessionConcealEpoch();
+        const verifiedCurrentReturn = foregroundAtStart && epoch === webSessionConcealEpoch() &&
+          (!needsReturnValidation || returning || force);
         accept(data.session, verifiedCurrentReturn);
-        if (verifiedCurrentReturn && !loggingOut) verifiedForegroundEpoch = epoch;
+        if (verifiedCurrentReturn && !loggingOut) {
+          verifiedForegroundEpoch = epoch;
+          verifiedForegroundAt = Date.now();
+        }
       } catch {
         if (disposed || activeCheck?.version !== version) return;
         if (session && now() >= webSessionDeadline(session, latest())) logout();
@@ -191,7 +196,11 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         } catch { void flush(); }
       } else void flush();
     };
-    const resume = () => { if (!document.hidden) void check(false, true); };
+    const resume = (event?: Event) => {
+      if (document.hidden || event?.type === 'pageshow' &&
+        (event as PageTransitionEvent).persisted === false) return;
+      void check(false, true);
+    };
     const online = () => { if (!document.hidden) void check(true); };
     const policyChanged = () => { if (!document.hidden) void check(true); };
     const changed = () => {

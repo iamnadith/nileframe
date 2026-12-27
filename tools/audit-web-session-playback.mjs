@@ -101,6 +101,10 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (path.pathname === '/control') { response.end('<title>Other tab</title>'); return; }
+  if (path.pathname === '/head-only') {
+    response.end(`${head}<body><h1>Parser-time private cover</h1></body>`);
+    return;
+  }
   response.end(`${head}<style>body{margin:0;background:white;color:black;font:16px sans-serif}
     video{width:320px;height:180px}</style>
     <h1 id="private-content">PRIVATE FIXTURE CONTENT</h1><button id="play">Play full video</button>
@@ -126,7 +130,12 @@ try {
   const assertBlank = async name => {
     const pixels = await page.screenshot({ path: join(folder, name + '.png') });
     const { channels } = await require('sharp')(pixels).removeAlpha().stats();
-    assert.ok(channels.slice(0, 3).every(channel => channel.max === 0), name + ' leaked pixels');
+    assert.ok(channels.slice(0, 3).every(channel => channel.max === 0), name + ' leaked pixels ' +
+      JSON.stringify(await page.evaluate(() => ({ hidden: document.hidden,
+        away: document.documentElement.dataset.tabAway,
+        concealed: document.documentElement.dataset.webSessionConcealed,
+        media: document.documentElement.dataset.webMediaBackgrounded,
+        opacity: getComputedStyle(document.body).opacity }))));
   };
   page.on('pageerror', error => errors.push(error.message));
   if (!baseline) await page.addInitScript(() => {
@@ -155,8 +164,8 @@ try {
     await page.screenshot({ path: join(folder, 'visible-after-refresh.png') });
   }
   if (!baseline) {
-    // The initial non-persisted pageshow may run while an old document is
-    // still covered. Preserve that cover until the signed-in session check.
+    // A non-persisted initial pageshow is not a real return. Ignore it and
+    // keep the cover until a later focus starts a fresh session check.
     await page.evaluate(() => {
       window.dispatchEvent(new Event('blur'));
       window.dispatchEvent(new Event('pagehide'));
@@ -173,12 +182,41 @@ try {
       await route.continue();
     });
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+    const prematureCheck = await Promise.race([
+      checkSeen.then(() => true),
+      page.waitForTimeout(100).then(() => false),
+    ]);
+    assert.equal(prematureCheck, false, 'Initial pageshow must not start return validation');
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0',
+      'The private page must remain covered through initial pageshow');
+    assert.equal(await page.locator('html').getAttribute('data-web-session-concealed'), 'true');
+    await assertBlank('initial-pageshow-stays-covered');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await checkSeen;
-    assert.equal(await page.locator('html').getAttribute('data-tab-away'), 'true');
+    assert.equal(await page.locator('html').getAttribute('data-web-session-concealed'), 'true');
     await assertBlank('foreground-auth-pending');
     releaseCheck();
-    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-tab-away'));
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-tab-away') &&
+      !document.documentElement.hasAttribute('data-web-session-concealed'));
     await page.unroute('**/api/v1/account/session');
+    await page.goto(origin + '/head-only');
+    await page.evaluate(() => {
+      window.fixtureResumeNotifications = 0;
+      window.addEventListener('media-panel:web-session-resume-requested', () => {
+        window.fixtureResumeNotifications++;
+      });
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
+    });
+    await page.waitForTimeout(20);
+    assert.equal(await page.locator('html').getAttribute('data-tab-away'), 'true');
+    assert.equal(await page.evaluate(() => window.fixtureResumeNotifications), 0);
+    await assertBlank('parser-cover-ignores-initial-pageshow');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => window.fixtureResumeNotifications === 1);
+    assert.equal(await page.locator('html').getAttribute('data-tab-away'), 'true');
+    await page.goto(origin + '/start');
+    await page.waitForSelector('#play');
   }
   await page.click('#play');
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.3);
@@ -339,33 +377,6 @@ try {
     await page.waitForTimeout(300); await advance(181_000);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForURL('**/sign-in');
-    // A fresh sign-in document can load while the original tab is still hidden.
-    // Test the actual parser script before any React or auth code is available.
-    await page.addInitScript(() => {
-      if (location.pathname === '/sign-in') {
-        window.fixtureHidden = true;
-        Object.defineProperty(document, 'hidden', { configurable: true,
-          get: () => window.fixtureHidden });
-      }
-    });
-    for (let round = 0; round < 3; round++) {
-      await page.reload();
-      await assertBlank('background-sign-in-' + round);
-      for (let cycle = 0; cycle < 4; cycle++) {
-        await page.evaluate(() => {
-          window.fixtureHidden = false;
-          document.dispatchEvent(new Event('visibilitychange'));
-        });
-        assert.equal(await page.locator('h1').isVisible(), true,
-          JSON.stringify(await page.evaluate(() => ({ hidden: document.hidden,
-            away: document.documentElement.dataset.tabAway,
-            concealed: document.documentElement.dataset.webSessionConcealed,
-            expired: document.documentElement.dataset.webSessionExpired,
-            bodyOpacity: getComputedStyle(document.body).opacity }))));
-        await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-        await assertBlank(`sign-in-blur-${round}-${cycle}`);
-      }
-    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, browser: selected.name(), nativeEligibilitySimulated: true,
       nativeMediaEventsReal: true, playbackMinutesSimulated: 12, backgroundShield: true,

@@ -477,7 +477,26 @@ it('deduplicates staggered return signals after the current session was verified
   fireEvent(document, new Event('resume'));
   await settle();
   expect(getCount()).toBe(beforeReturn + 1);
+  await advance(300);
+  fireEvent(window, new Event('focus'));
+  await settle();
+  expect(getCount()).toBe(beforeReturn + 2);
   expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it('ignores the initial non-persisted pageshow while covered, then checks on real focus', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  const before = fetchMock.mock.calls.length;
+  fireEvent(window, new Event('blur'));
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted: false }));
+  await settle();
+  expect(fetchMock.mock.calls.length).toBe(before);
+  expect(document.documentElement.dataset.webSessionConcealed).toBe('true');
+  fireEvent(window, new Event('focus'));
+  await settle();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
   view.unmount();
 });
 
