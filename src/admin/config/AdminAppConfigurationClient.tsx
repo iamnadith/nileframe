@@ -67,7 +67,7 @@ const SETTINGS_ACTION_CLASS_NAME = 'w-7 px-0 has-data-[icon=inline-start]:pl-0 s
 
 const inlineToggleLabels: Record<string, string> = {
   PANEL_HEADER_GLASS_ENABLED: 'Glassy effects',
-  PANEL_MEDIA_REFERENCE_CODES_ENABLED: 'Reference codes',
+  PANEL_MEDIA_REFERENCE_CODES_ENABLED: 'Reference',
   NEXT_PUBLIC_UNIQUE_MEDIA_NAMES: 'Unique media filenames',
   NEXT_PUBLIC_BLUR_DISABLED: 'Image blur',
   NEXT_PUBLIC_HIDE_CATEGORIES_ON_MOBILE: 'Show on mobile',
@@ -813,8 +813,8 @@ export default function AdminAppConfigurationClient({
         </>;
       case 'Display':
         return <>
-          <ChecklistRow title="Reference codes" status={toggleStatus('PANEL_MEDIA_REFERENCE_CODES_ENABLED', true)} optional action={renderEnvVars(['PANEL_MEDIA_REFERENCE_CODES_ENABLED'])}>
-            Add an optional identifying code to videos and show it with their metadata.
+          <ChecklistRow title="Reference" status={toggleStatus('PANEL_MEDIA_REFERENCE_CODES_ENABLED', false)} optional action={renderEnvVars(['PANEL_MEDIA_REFERENCE_CODES_ENABLED'])}>
+            Add an optional Reference field to identify videos. It is off by default; enable it when you want it displayed.
             Turning this off hides the field and saved codes without deleting them. Applies when saved.
             {renderFieldFeedback(['PANEL_MEDIA_REFERENCE_CODES_ENABLED'])}
           </ChecklistRow>
