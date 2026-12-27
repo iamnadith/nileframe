@@ -37,7 +37,10 @@ import PageResumeRecovery from '@/app/PageResumeRecovery';
 import DeferredAdminBatchEditPanel from '@/admin/select/DeferredAdminBatchEditPanel';
 import { SHUFFLE_RELOAD_BEFORE_PAINT } from '@/media/sort/reload';
 import InlineDocumentScript from '@/components/InlineDocumentScript';
-import { PRIVATE_TAB_STARTUP } from '@/auth/private-tab-startup';
+import {
+  PRIVATE_TAB_COVER_STYLE,
+  PRIVATE_TAB_STARTUP,
+} from '@/auth/private-tab-startup';
 import { HISTORY_STARTUP_SCRIPT } from '@/utility/history-startup';
 import { runtimeConfiguration } from '@/configuration/runtime';
 
@@ -134,8 +137,15 @@ export default async function RootLayout({
       className={cn('font-sans', geist.variable, plexMono.variable)}
     >
       <head>
-        {siteAccess.siteVisibility === 'private' &&
-          <InlineDocumentScript id="private-tab-startup" html={PRIVATE_TAB_STARTUP} />}
+        {siteAccess.siteVisibility === 'private' && (
+          <>
+            <style id="private-tab-cover">{PRIVATE_TAB_COVER_STYLE}</style>
+            <InlineDocumentScript
+              id="private-tab-startup"
+              html={PRIVATE_TAB_STARTUP}
+            />
+          </>
+        )}
         <InlineDocumentScript id="history-startup" html={HISTORY_STARTUP_SCRIPT} />
       </head>
       <body className={clsx(

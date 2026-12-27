@@ -1,6 +1,36 @@
 // Runs in the head of every private-site document, including the new sign-in
 // document after expiry. Keep this visual flag independent of React and auth.
 // Clearing it must never clear a pending session check or an expired session.
+export const PRIVATE_TAB_COVER_STYLE = `
+html[data-tab-away='true'] {
+  background: #000 !important;
+}
+html[data-tab-away='true'] body,
+html[data-tab-away='true'] dialog[open],
+html[data-tab-away='true'] [popover] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  visibility: hidden !important;
+}
+html[data-tab-away='true'] dialog[open]::backdrop,
+html[data-tab-away='true'] [popover]::backdrop {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+html[data-tab-away='true'] :fullscreen {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  visibility: hidden !important;
+}
+html[data-tab-away='true'] :-webkit-full-screen {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  visibility: hidden !important;
+}`;
+
 export const PRIVATE_TAB_STARTUP = `(() => {
   const root = document.documentElement;
   const hide = () => {

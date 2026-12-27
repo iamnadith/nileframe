@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, statSync, createReadStream } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -54,8 +54,16 @@ assert.ok(cssStart >= 0 && cssEnd > cssStart);
 const css = allCss.slice(cssStart, cssEnd);
 const startup = join(folder, 'startup.mjs');
 await build({ entryPoints: [join(root, 'src/auth/private-tab-startup.ts')], format: 'esm', outfile: startup });
-const { PRIVATE_TAB_STARTUP } = await import(pathToFileURL(startup).href);
-const head = `<!doctype html><script>${PRIVATE_TAB_STARTUP}</script><style>${css}</style>`;
+const {
+  PRIVATE_TAB_COVER_STYLE,
+  PRIVATE_TAB_STARTUP,
+} = await import(pathToFileURL(startup).href);
+const criticalHead = `<!doctype html>
+<style id="private-tab-cover">
+${PRIVATE_TAB_COVER_STYLE}
+</style>
+<script>${PRIVATE_TAB_STARTUP}</script>`;
+const head = `${criticalHead}<style>${css}</style>`;
 let shift = 0, revoked = false, lastActivity = 0, createdAt = 0, sessionId, checks = 0;
 const now = () => Date.now() + shift;
 const session = () => ({ id: sessionId, createdAt, lastActivityAt: lastActivity,
@@ -102,7 +110,9 @@ const server = createServer(async (request, response) => {
   }
   if (path.pathname === '/control') { response.end('<title>Other tab</title>'); return; }
   if (path.pathname === '/head-only') {
-    response.end(`${head}<body><h1>Parser-time private cover</h1></body>`);
+    // Deliberately omit the app stylesheet: the first paint cover must not
+    // depend on Next/Tailwind CSS arriving before an early lifecycle event.
+    response.end(`${criticalHead}<body><h1>Parser-time private cover</h1></body>`);
     return;
   }
   response.end(`${head}<style>body{margin:0;background:white;color:black;font:16px sans-serif}
@@ -211,6 +221,12 @@ try {
     await page.waitForTimeout(20);
     assert.equal(await page.locator('html').getAttribute('data-tab-away'), 'true');
     assert.equal(await page.evaluate(() => window.fixtureResumeNotifications), 0);
+    const coverOpacity = await page.locator('body')
+      .evaluate(element => getComputedStyle(element).opacity);
+    const coverColor = await page.locator('html')
+      .evaluate(element => getComputedStyle(element).backgroundColor);
+    assert.equal(coverOpacity, '0');
+    assert.equal(coverColor, 'rgb(0, 0, 0)');
     await assertBlank('parser-cover-ignores-initial-pageshow');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForFunction(() => window.fixtureResumeNotifications === 1);
@@ -389,4 +405,8 @@ try {
       pictureInPictureEligibilitySimulated: !nativePiP, nativePictureInPictureReal: nativePiP,
       crossTabSignOut: true, inactivityAfterPlayback: true, checks, folder }));
   }
-} finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+  await rm(folder, { recursive: true, force: true });
+}
