@@ -27,6 +27,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     let lastPost = -Infinity, lastLocalWrite = -Infinity;
     let disposed = false, desktop = false, loggingOut = false, posting = false;
     let checkSequence = 0;
+    let verifiedForegroundEpoch = -1;
     let activeCheck: { version: number; foreground: boolean; epoch: number; abort: () => void } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined, flushTimer: ReturnType<typeof setTimeout> | undefined;
     let playback: ReturnType<typeof observeWebSessionPlayback> | undefined;
@@ -93,7 +94,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         schedule();
       }
     };
-    async function check(force = false) {
+    async function check(force = false, returning = false) {
       if (disposed || loggingOut || desktop) return;
       // Native video controls do not generate window pointer/keyboard input.
       // The existing timer also samples clocks if media events were coalesced.
@@ -102,6 +103,11 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       if (session && now() >= webSessionDeadline(session, latest())) { logout(); return; }
       const foregroundAtStart = isWebSessionForeground();
       const epoch = webSessionConcealEpoch();
+      const root = document.documentElement;
+      const needsReturnValidation = root.dataset.tabAway === 'true' ||
+        root.dataset.webSessionConcealed === 'true' || root.dataset.webMediaBackgrounded === 'true';
+      if (returning && !force && foregroundAtStart && !needsReturnValidation &&
+        verifiedForegroundEpoch === epoch) return;
       if (activeCheck) {
         if (!force && (!foregroundAtStart || activeCheck.foreground && activeCheck.epoch === epoch)) {
           return;
@@ -121,7 +127,9 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         if (!response.ok) throw new Error();
         if (data.kind === 'desktop') { desktop = true; clearTimeout(timer); revealWebSessionDocument(); return; }
         if (!isWebSessionState(data.session)) throw new Error();
-        accept(data.session, foregroundAtStart && epoch === webSessionConcealEpoch());
+        const verifiedCurrentReturn = foregroundAtStart && epoch === webSessionConcealEpoch();
+        accept(data.session, verifiedCurrentReturn);
+        if (verifiedCurrentReturn && !loggingOut) verifiedForegroundEpoch = epoch;
       } catch {
         if (disposed || activeCheck?.version !== version) return;
         if (session && now() >= webSessionDeadline(session, latest())) logout();
@@ -183,7 +191,8 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         } catch { void flush(); }
       } else void flush();
     };
-    const resume = () => { if (!document.hidden) void check(); };
+    const resume = () => { if (!document.hidden) void check(false, true); };
+    const online = () => { if (!document.hidden) void check(true); };
     const policyChanged = () => { if (!document.hidden) void check(true); };
     const changed = () => {
       if (privateContent && !desktop) concealWebSessionDocument();
@@ -200,7 +209,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     window.addEventListener('pagehide', hide);
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
-    window.addEventListener('online', resume);
+    window.addEventListener('online', online);
     window.addEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
     window.addEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
     window.addEventListener(WEB_SESSION_CHANGED, changed);
@@ -213,7 +222,7 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('focus', resume);
-      window.removeEventListener('online', resume);
+      window.removeEventListener('online', online);
       window.removeEventListener(WEB_SESSION_POLICY_CHANGED, policyChanged);
       window.removeEventListener(WEB_SESSION_RESUME_REQUESTED, resume);
       window.removeEventListener(WEB_SESSION_CHANGED, changed);

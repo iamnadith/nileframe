@@ -220,6 +220,7 @@ it('does not reveal returning private content from a response started before the
   let oldCheck!: (value: Response) => void, freshCheck!: (value: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise(resolve => { oldCheck = resolve; }))
     .mockImplementationOnce(() => new Promise(resolve => { freshCheck = resolve; }));
+  fireEvent(window, new Event('blur'));
   fireEvent(window, new Event('focus')); await settle();
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
   fireEvent(document, new Event('visibilitychange'));
@@ -429,6 +430,7 @@ it('checks sessions without AbortSignal.any or AbortSignal.timeout', async () =>
 
 it('starts a fresh return check immediately instead of waiting for an older hung request', async () => {
   const view = render(<IdleSessionLogout privateSite />); await settle();
+  fireEvent(window, new Event('blur'));
   fetchMock.mockImplementationOnce(() => new Promise(() => {}));
   fireEvent(window, new Event('focus')); await settle();
   const before = fetchMock.mock.calls.length;
@@ -452,6 +454,31 @@ it('coalesces focus/visibility/pageshow bursts into one current foreground check
   await settle();
   expect(fetchMock.mock.calls.length).toBe(before + 1);
   expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined(); view.unmount();
+});
+
+it('deduplicates staggered return signals after the current session was verified', async () => {
+  const view = render(<IdleSessionLogout privateSite />); await settle();
+  const getCount = () => fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST').length;
+  const beforeReturn = getCount();
+  fireEvent(window, new Event('blur'));
+  fireEvent(window, new Event('focus'));
+  await settle();
+  expect(getCount()).toBe(beforeReturn + 1);
+  expect(document.documentElement.dataset.webSessionConcealed).toBeUndefined();
+
+  // Mobile lifecycle signals often arrive in separate tasks after focus.
+  await advance(35);
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  await advance(35);
+  fireEvent(window, new Event('pageshow'));
+  await settle();
+  await advance(35);
+  fireEvent(document, new Event('resume'));
+  await settle();
+  expect(getCount()).toBe(beforeReturn + 1);
+  expect(leaveExpiredWebSession).not.toHaveBeenCalled();
+  view.unmount();
 });
 
 it('recovers with trusted input when no browser return events arrive', async () => {

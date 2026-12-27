@@ -17,8 +17,10 @@ export function concealWebSessionDocument() {
 }
 export function revealWebSessionDocument() {
   if (document.documentElement.dataset.webSessionExpired !== 'true') {
-    const concealed = document.documentElement.dataset.webSessionConcealed === 'true' ||
+    const concealed = document.documentElement.dataset.tabAway === 'true' ||
+      document.documentElement.dataset.webSessionConcealed === 'true' ||
       document.documentElement.dataset.webMediaBackgrounded === 'true';
+    delete document.documentElement.dataset.tabAway;
     delete document.documentElement.dataset.webSessionConcealed;
     delete document.documentElement.dataset.webMediaBackgrounded;
     if (concealed) window.dispatchEvent(new Event(WEB_MEDIA_FOREGROUND_READY));
@@ -30,9 +32,10 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
     if (document.documentElement.dataset.desktop === 'true') return;
     windowBlurred = false;
     pageSuspended = false;
-    if (!privateContent) revealWebSessionDocument();
+    if (!privateContent && !document.hidden) revealWebSessionDocument();
     const media = observeWebMediaLifecycle(
-      () => !isWebSessionForeground() || document.documentElement.dataset.webSessionConcealed === 'true',
+      () => !isWebSessionForeground() || document.documentElement.dataset.tabAway === 'true' ||
+        document.documentElement.dataset.webSessionConcealed === 'true',
       () => !document.hidden && !pageSuspended,
     );
     const conceal = () => {
@@ -77,7 +80,7 @@ export default function WebSessionShield({ privateContent }: { privateContent: b
       activate();
       window.dispatchEvent(new Event(WEB_SESSION_RESUME_REQUESTED));
     };
-    if (!isWebSessionForeground()) conceal();
+    if (!isWebSessionForeground() || document.documentElement.dataset.tabAway === 'true') conceal();
     // Capture before React/browser return listeners can start session checks.
     window.addEventListener('blur', blur, true);
     window.addEventListener('focus', focus, true);

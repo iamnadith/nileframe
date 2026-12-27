@@ -23,9 +23,9 @@ const ffmpeg = spawnSync(require('ffmpeg-static'), ['-hide_banner', '-loglevel',
 { windowsHide: true, encoding: 'utf8' });
 assert.equal(ffmpeg.status, 0, ffmpeg.stderr);
 const stateModule = join(folder, 'state.ts'), pathModule = join(folder, 'path.ts'), navModule = join(folder, 'navigation.ts');
-await writeFile(stateModule, "export const useAppState=()=>({isUserSignedIn:true,userId:'fixture-user'});");
+await writeFile(stateModule, "export const useAppState=()=>({isUserSignedIn:window.location.pathname!=='/sign-in',userId:'fixture-user'});");
 await writeFile(pathModule, "export const isPathProtected=()=>false;");
-await writeFile(navModule, "export const usePathname=()=>'/full';");
+await writeFile(navModule, "export const usePathname=()=>window.location.pathname;");
 const aliases = { '@': join(root, 'src'), '@/app/AppState': stateModule, '@/app/path': pathModule, 'next/navigation': navModule };
 if (baseline) {
   const original = execFileSync('git', ['show', baseline + ':src/auth/IdleSessionLogout.tsx'], { cwd: root, encoding: 'utf8' });
@@ -41,11 +41,11 @@ const realFetch=window.fetch.bind(window);window.fetch=async(input,init)=>{
  const response=await realFetch(input,init);if(input==='/api/v1/account/session'&&init?.method==='POST')window.fixturePosts++;return response;
 };
 createRoot(document.getElementById('app')).render(<Idle privateSite/>);
-document.getElementById('play').onclick=()=>document.querySelector('video').play();
-document.getElementById('pip').onclick=async()=>{
+document.getElementById('play')?.addEventListener('click',()=>document.querySelector('video').play());
+document.getElementById('pip')?.addEventListener('click',async()=>{
  try{await document.querySelector('video').requestPictureInPicture();window.fixturePiP=true;}
  catch(error){window.fixturePiPError=error.message;}
-};
+});
 `, resolveDir: root, loader: 'tsx' }, outfile: join(folder, 'fixture.js'), bundle: true, platform: 'browser',
 jsx: 'automatic', alias: aliases, define: { 'process.env.NODE_ENV': '"production"' } });
 const allCss = await readFile(join(root, 'tailwind.css'), 'utf8');
@@ -95,7 +95,11 @@ const server = createServer(async (request, response) => {
   }
   if (path.pathname === '/private' && !valid()) { response.writeHead(302, { location: '/sign-in' }); response.end(); return; }
   response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-  if (path.pathname === '/sign-in') { response.end(head + '<h1>Sign in</h1>'); return; }
+  if (path.pathname === '/sign-in') {
+    response.end(`${head}<style>body{margin:0;background:white;color:black;font:16px sans-serif}</style>
+      <h1>Sign in</h1><div id="app"></div><script>window.fixtureServerNow=${now()}</script><script src="/fixture.js"></script>`);
+    return;
+  }
   if (path.pathname === '/control') { response.end('<title>Other tab</title>'); return; }
   response.end(`${head}<style>body{margin:0;background:white;color:black;font:16px sans-serif}
     video{width:320px;height:180px}</style>
@@ -149,6 +153,32 @@ try {
     assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
     assert.equal(await page.locator('#private-content').evaluate(element => getComputedStyle(element).visibility), 'visible');
     await page.screenshot({ path: join(folder, 'visible-after-refresh.png') });
+  }
+  if (!baseline) {
+    // The initial non-persisted pageshow may run while an old document is
+    // still covered. Preserve that cover until the signed-in session check.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    let releaseCheck;
+    let checkStarted;
+    const checkGate = new Promise(resolve => { releaseCheck = resolve; });
+    const checkSeen = new Promise(resolve => { checkStarted = resolve; });
+    await page.route('**/api/v1/account/session', async route => {
+      if (route.request().method() === 'GET') {
+        checkStarted();
+        await checkGate;
+      }
+      await route.continue();
+    });
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+    await checkSeen;
+    assert.equal(await page.locator('html').getAttribute('data-tab-away'), 'true');
+    await assertBlank('foreground-auth-pending');
+    releaseCheck();
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-tab-away'));
+    await page.unroute('**/api/v1/account/session');
   }
   await page.click('#play');
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.3);
@@ -268,6 +298,7 @@ try {
         (event === 'visibilitychange' ? document : window).dispatchEvent(new Event(event));
       }), event));
       await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+      assert.equal(await page.locator('html').getAttribute('data-tab-away'), null);
       assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
     }
     await page.evaluate(() => document.querySelector('#stress-grid').remove());
@@ -312,7 +343,9 @@ try {
     // Test the actual parser script before any React or auth code is available.
     await page.addInitScript(() => {
       if (location.pathname === '/sign-in') {
-        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        window.fixtureHidden = true;
+        Object.defineProperty(document, 'hidden', { configurable: true,
+          get: () => window.fixtureHidden });
       }
     });
     for (let round = 0; round < 3; round++) {
@@ -320,14 +353,16 @@ try {
       await assertBlank('background-sign-in-' + round);
       for (let cycle = 0; cycle < 4; cycle++) {
         await page.evaluate(() => {
-          Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+          window.fixtureHidden = false;
           document.dispatchEvent(new Event('visibilitychange'));
         });
-        assert.equal(await page.locator('h1').isVisible(), true);
-        await page.evaluate(() => {
-          window.dispatchEvent(new Event('blur'));
-          window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
-        });
+        assert.equal(await page.locator('h1').isVisible(), true,
+          JSON.stringify(await page.evaluate(() => ({ hidden: document.hidden,
+            away: document.documentElement.dataset.tabAway,
+            concealed: document.documentElement.dataset.webSessionConcealed,
+            expired: document.documentElement.dataset.webSessionExpired,
+            bodyOpacity: getComputedStyle(document.body).opacity }))));
+        await page.evaluate(() => window.dispatchEvent(new Event('blur')));
         await assertBlank(`sign-in-blur-${round}-${cycle}`);
       }
     }

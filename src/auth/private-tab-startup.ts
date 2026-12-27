@@ -7,7 +7,16 @@ export const PRIVATE_TAB_STARTUP = `(() => {
     if (root.dataset.desktop !== 'true') root.dataset.tabAway = 'true';
   };
   const show = () => {
-    if (!document.hidden) delete root.dataset.tabAway;
+    if (document.hidden || root.dataset.tabAway !== 'true') return;
+    // Keep the parser-time cover until the mounted session manager validates
+    // the current cookie. Removing it here exposes stale private HTML while
+    // the asynchronous foreground check is still in flight. Defer notification
+    // until every capture listener has updated the lifecycle state first.
+    Promise.resolve().then(() => {
+      if (!document.hidden && root.dataset.tabAway === 'true') {
+        window.dispatchEvent(new Event('media-panel:web-session-resume-requested'));
+      }
+    });
   };
   const visibility = () => document.hidden ? hide() : show();
   document.addEventListener('DOMContentLoaded', () => {
@@ -20,10 +29,7 @@ export const PRIVATE_TAB_STARTUP = `(() => {
     if (event.target === window) show();
   }, true);
   window.addEventListener('pagehide', hide, true);
-  window.addEventListener('pageshow', event => {
-    // Initial pageshow can arrive after switching away during a slow load.
-    if (event.persisted !== false) show();
-  }, true);
+  window.addEventListener('pageshow', show, true);
   document.addEventListener('visibilitychange', visibility, true);
   document.addEventListener('freeze', hide, true);
   document.addEventListener('resume', show, true);
