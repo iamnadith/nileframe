@@ -6,6 +6,7 @@ import { existsSync, statSync, createReadStream } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
 import { chromium, firefox, webkit } from 'playwright-core';
@@ -51,6 +52,10 @@ const allCss = await readFile(join(root, 'tailwind.css'), 'utf8');
 const cssStart = allCss.indexOf('/* Conceal before'), cssEnd = allCss.indexOf('/* A hosted', cssStart);
 assert.ok(cssStart >= 0 && cssEnd > cssStart);
 const css = allCss.slice(cssStart, cssEnd);
+const startup = join(folder, 'startup.mjs');
+await build({ entryPoints: [join(root, 'src/auth/private-tab-startup.ts')], format: 'esm', outfile: startup });
+const { PRIVATE_TAB_STARTUP } = await import(pathToFileURL(startup).href);
+const head = `<!doctype html><script>${PRIVATE_TAB_STARTUP}</script><style>${css}</style>`;
 let shift = 0, revoked = false, lastActivity = 0, createdAt = 0, sessionId, checks = 0;
 const now = () => Date.now() + shift;
 const session = () => ({ id: sessionId, createdAt, lastActivityAt: lastActivity,
@@ -90,9 +95,9 @@ const server = createServer(async (request, response) => {
   }
   if (path.pathname === '/private' && !valid()) { response.writeHead(302, { location: '/sign-in' }); response.end(); return; }
   response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-  if (path.pathname === '/sign-in') { response.end('<h1>Sign in</h1>'); return; }
+  if (path.pathname === '/sign-in') { response.end(head + '<h1>Sign in</h1>'); return; }
   if (path.pathname === '/control') { response.end('<title>Other tab</title>'); return; }
-  response.end(`<!doctype html><style>${css}body{margin:0;background:white;color:black;font:16px sans-serif}
+  response.end(`${head}<style>body{margin:0;background:white;color:black;font:16px sans-serif}
     video{width:320px;height:180px}</style>
     <h1 id="private-content">PRIVATE FIXTURE CONTENT</h1><button id="play">Play full video</button>
     <button id="pip">Picture in Picture</button>
@@ -114,6 +119,11 @@ try {
   browser = await selected.launch({ headless: process.env.NILEFRAME_TEST_HEADFUL !== '1', executablePath });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: selected !== firefox && !nativePiP, hasTouch: true });
   const page = await context.newPage(), errors = [];
+  const assertBlank = async name => {
+    const pixels = await page.screenshot({ path: join(folder, name + '.png') });
+    const { channels } = await require('sharp')(pixels).removeAlpha().stats();
+    assert.ok(channels.slice(0, 3).every(channel => channel.max === 0), name + ' leaked pixels');
+  };
   page.on('pageerror', error => errors.push(error.message));
   if (!baseline) await page.addInitScript(() => {
     Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
@@ -230,7 +240,7 @@ try {
       if (cycle === 0) {
         await page.evaluate(() => document.querySelector('dialog').showModal());
         assert.equal(await page.locator('dialog').evaluate(element => getComputedStyle(element).visibility), 'hidden');
-        await page.screenshot({ path: join(folder, 'private-blurred-portals.png') });
+        await assertBlank('private-blurred-portals');
         await page.evaluate(() => document.querySelector('dialog').close());
       }
       const event = ['focus', 'visibilitychange', 'pageshow'][cycle % 3];
@@ -282,6 +292,29 @@ try {
     await page.waitForTimeout(300); await advance(181_000);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForURL('**/sign-in');
+    // A fresh sign-in document can load while the original tab is still hidden.
+    // Test the actual parser script before any React or auth code is available.
+    await page.addInitScript(() => {
+      if (location.pathname === '/sign-in') {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      }
+    });
+    for (let round = 0; round < 3; round++) {
+      await page.reload();
+      await assertBlank('background-sign-in-' + round);
+      for (let cycle = 0; cycle < 4; cycle++) {
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        assert.equal(await page.locator('h1').isVisible(), true);
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event('blur'));
+          window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
+        });
+        await assertBlank(`sign-in-blur-${round}-${cycle}`);
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, browser: selected.name(), nativeEligibilitySimulated: true,
       nativeMediaEventsReal: true, playbackMinutesSimulated: 12, backgroundShield: true,

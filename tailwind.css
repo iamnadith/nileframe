@@ -23,11 +23,16 @@ html {
 }
 
 /* Conceal before background/tab snapshots; reveal only after session validation. */
-html[data-web-session-concealed='true'] body {
+html:is([data-tab-away='true'], [data-web-session-concealed='true']) {
+  background: #000 !important;
+}
+html:is([data-tab-away='true'], [data-web-session-concealed='true']) body {
+  transition: none !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
-html[data-web-session-concealed='true'] body * {
+html:is([data-tab-away='true'], [data-web-session-concealed='true']) body *,
+html:is([data-tab-away='true'], [data-web-session-concealed='true']) dialog::backdrop {
   visibility: hidden !important;
 }
 
