@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { existsSync, statSync, createReadStream } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -38,8 +38,14 @@ import React from 'react';import {createRoot} from 'react-dom/client';import Idl
 const realNow=Date.now.bind(Date);let offset=window.fixtureServerNow-realNow();Date.now=()=>realNow()+offset;
 window.setFixtureTime=value=>{offset=value-realNow();};window.fixturePosts=0;
 const realFetch=window.fetch.bind(window);window.fetch=async(input,init)=>{
- const response=await realFetch(input,init);if(input==='/api/v1/account/session'&&init?.method==='POST')window.fixturePosts++;return response;
+ if(input==='/api/v1/account/session'){
+  if(init?.method==='POST')window.fixturePosts++;
+  else window.fixtureGets++;
+ }
+ const response=await realFetch(input,init);
+ return response;
 };
+window.fixtureGets=0;
 createRoot(document.getElementById('app')).render(<Idle privateSite/>);
 document.getElementById('play')?.addEventListener('click',()=>document.querySelector('video').play());
 document.getElementById('pip')?.addEventListener('click',async()=>{
@@ -160,8 +166,57 @@ try {
     await page.reload(); await page.waitForFunction(() => typeof window.setFixtureTime === 'function');
     await page.waitForTimeout(100);
     assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
+    // A freshly validated session must reveal synchronously on every quick
+    // return. Repeated blur/focus is the case that previously flashed because
+    // each return waited for another network round trip.
+    const getsBeforeQuickReturns = await page.evaluate(() => window.fixtureGets);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await assertBlank('quick-return-covered-while-away');
+    for (let cycle = 0; cycle < 9; cycle++) {
+      const state = await page.evaluate(() => {
+        window.dispatchEvent(new Event('blur'));
+        const concealed = getComputedStyle(document.body).opacity === '0';
+        const started = performance.now();
+        window.dispatchEvent(new Event('focus'));
+        return {
+          concealed,
+          revealed: getComputedStyle(document.body).opacity === '1',
+          elapsed: performance.now() - started,
+        };
+      });
+      assert.equal(state.concealed, true, `quick return ${cycle + 1} must hide while away`);
+      assert.equal(state.revealed, true, `quick return ${cycle + 1} must reveal without a blank flash`);
+      assert.ok(state.elapsed < 100, `quick return ${cycle + 1} should reveal in the same event turn`);
+    }
+    await page.waitForTimeout(30);
+    assert.equal(await page.evaluate(() => window.fixtureGets), getsBeforeQuickReturns,
+      'fresh repeated returns must not wait for duplicate session GETs');
+
+    // A stale cached check remains covered until the server confirms it.
+    await page.evaluate(() => {
+      window.setFixtureTime(Date.now() + 31_000);
+      window.dispatchEvent(new Event('blur'));
+    });
+    let releaseStaleCheck, staleCheckStarted;
+    const staleCheckGate = new Promise(resolve => { releaseStaleCheck = resolve; });
+    const staleCheckSeen = new Promise(resolve => { staleCheckStarted = resolve; });
+    await page.route('**/api/v1/account/session', async route => {
+      if (route.request().method() === 'GET') {
+        staleCheckStarted();
+        await staleCheckGate;
+      }
+      await route.continue();
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await staleCheckSeen;
+    assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '0',
+      'stale cached sessions must stay covered during server revalidation');
+    releaseStaleCheck();
+    await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
+    await page.unroute('**/api/v1/account/session');
     // A failed return check must re-authorize through a real document request,
     // not retain the opaque page forever or keep reloading on a fresh page.
+    await page.evaluate(() => window.setFixtureTime(Date.now() + 31_000));
     await page.route('**/api/v1/account/session', route => route.fulfill({ status: 503, body: '' }), { times: 1 });
     const reloaded = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
     await page.evaluate(() => {
@@ -201,6 +256,7 @@ try {
       'The private page must remain covered through initial pageshow');
     assert.equal(await page.locator('html').getAttribute('data-web-session-concealed'), 'true');
     await assertBlank('initial-pageshow-stays-covered');
+    await page.evaluate(() => window.setFixtureTime(Date.now() + 31_000));
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await checkSeen;
     assert.equal(await page.locator('html').getAttribute('data-web-session-concealed'), 'true');
@@ -405,8 +461,27 @@ try {
       pictureInPictureEligibilitySimulated: !nativePiP, nativePictureInPictureReal: nativePiP,
       crossTabSignOut: true, inactivityAfterPlayback: true, checks, folder }));
   }
+} catch (error) {
+  console.error('Web session playback audit failed:', error);
+  throw error;
 } finally {
+  server.closeAllConnections?.();
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
-  await rm(folder, { recursive: true, force: true });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      break;
+    }
+    catch (error) {
+      if (!existsSync(folder)) break;
+      try { await rmdir(folder); break; }
+      catch (directoryError) {
+        if (directoryError?.code === 'ENOENT') break;
+      }
+      if (attempt >= 4 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(error?.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
 }

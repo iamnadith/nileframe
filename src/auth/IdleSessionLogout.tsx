@@ -15,6 +15,9 @@ const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 
 const RETRY_MS = 15_000;
 const CHECK_MS = 30_000;
 const activityKey = (id: string) => `media-panel:web-session-activity:${id}`;
+const sessionChangeMarker = () => {
+  try { return localStorage.getItem(WEB_SESSION_CHANGED); } catch { return undefined; }
+};
 export default function IdleSessionLogout({ privateSite = false }: { privateSite?: boolean }) {
   const { isUserSignedIn, userId } = useAppState();
   const pathname = usePathname();
@@ -27,6 +30,10 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     let lastPost = -Infinity, lastLocalWrite = -Infinity;
     let disposed = false, desktop = false, loggingOut = false, posting = false;
     let checkSequence = 0;
+    let sessionChangeEpoch = 0;
+    let verifiedAt = -Infinity;
+    let verifiedChangeEpoch = -1;
+    let verifiedChangeMarker: string | null | undefined;
     let verifiedForegroundEpoch = -1;
     let verifiedForegroundAt = -Infinity;
     let activeCheck: { version: number; foreground: boolean; epoch: number; abort: () => void } | undefined;
@@ -88,6 +95,12 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       if (session?.id !== value.id) { latestInput = 0; inputVersion = savedVersion = 0; playback?.reset(); }
       offset = Date.now() - value.serverNow;
       session = value;
+      // Successful GET and activity responses are authoritative for this
+      // document. Keep their age and cross-tab change marker so an ordinary,
+      // quick tab return doesn't wait for a duplicate GET and flash the cover.
+      verifiedAt = Date.now();
+      verifiedChangeEpoch = sessionChangeEpoch;
+      verifiedChangeMarker = sessionChangeMarker();
       playback ??= observeWebSessionPlayback(recordActivity);
       if (now() >= webSessionDeadline(value, latest())) logout();
       else {
@@ -117,13 +130,24 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
         activeCheck.abort();
       }
       const version = ++checkSequence;
+      const changeEpochAtStart = sessionChangeEpoch;
+      const changeMarkerAtStart = sessionChangeMarker();
       const request = requestSession();
       activeCheck = { version, foreground: foregroundAtStart, epoch, abort: request.abort };
+      let retryForSessionChange = false;
       // Keep the deadline armed even while a slow request is in flight.
       schedule();
       try {
         const { response, data } = await request.result;
         if (disposed || activeCheck?.version !== version) return;
+        // A response that crossed a same-browser sign-in/out signal is stale,
+        // even if it raced ahead of the BroadcastChannel/storage listener.
+        const changedDuringCheck = changeEpochAtStart !== sessionChangeEpoch ||
+          changeMarkerAtStart !== sessionChangeMarker();
+        if (changedDuringCheck) {
+          retryForSessionChange = true;
+          return;
+        }
         if (response.status === 401) { logout(); return; }
         if (!response.ok) throw new Error();
         if (data.kind === 'desktop') { desktop = true; clearTimeout(timer); revealWebSessionDocument(); return; }
@@ -148,6 +172,9 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
       } finally {
         if (activeCheck?.version === version) {
           activeCheck = undefined;
+        }
+        if (retryForSessionChange && !disposed && !loggingOut) {
+          queueMicrotask(() => { void check(true, returning); });
         }
       }
     }
@@ -199,11 +226,27 @@ export default function IdleSessionLogout({ privateSite = false }: { privateSite
     const resume = (event?: Event) => {
       if (document.hidden || event?.type === 'pageshow' &&
         (event as PageTransitionEvent).persisted === false) return;
+      if (session && now() >= webSessionDeadline(session, latest())) { logout(); return; }
+      const marker = sessionChangeMarker();
+      const currentTime = Date.now();
+      const hasFreshSession = !!session && currentTime >= verifiedAt &&
+        currentTime - verifiedAt <= CHECK_MS && verifiedChangeEpoch === sessionChangeEpoch &&
+        verifiedChangeMarker === marker;
+      if (hasFreshSession && isWebSessionForeground()) {
+        // private-tab-startup has already installed the opaque background
+        // cover. Reveal the cached, recently checked document in this event
+        // turn; stale/changed sessions still wait for the server check below.
+        revealWebSessionDocument();
+        verifiedForegroundEpoch = webSessionConcealEpoch();
+        verifiedForegroundAt = Date.now();
+        return;
+      }
       void check(false, true);
     };
     const online = () => { if (!document.hidden) void check(true); };
     const policyChanged = () => { if (!document.hidden) void check(true); };
     const changed = () => {
+      sessionChangeEpoch++;
       if (privateContent && !desktop) concealWebSessionDocument();
       void check(true);
     };
