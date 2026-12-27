@@ -226,7 +226,17 @@ try {
     // Polling must not uncover it. Browser chrome/tab-switcher UI itself is not
     // controllable by Playwright; these lifecycle orderings are explicit.
     const hideTimes = [], revealTimes = [];
+    await page.evaluate(() => {
+      const grid = document.body.appendChild(document.createElement('section'));
+      grid.id = 'stress-grid';
+      grid.innerHTML = '<div><a><div><span>Private</span><span>data</span></div></a></div>'.repeat(1600);
+      const popover = document.body.appendChild(document.createElement('div'));
+      popover.id = 'private-popover';
+      popover.setAttribute('popover', 'manual');
+      popover.innerHTML = '<b style="visibility:visible!important;background:white">PRIVATE POPOVER</b>';
+    });
     for (let cycle = 0; cycle < 9; cycle++) {
+      if (cycle === 1) await page.evaluate(() => document.querySelector('[popover]').showPopover?.());
       hideTimes.push(await page.evaluate(() => {
         const start = performance.now(); window.dispatchEvent(new Event('blur'));
         if (getComputedStyle(document.body).opacity !== '0') throw new Error('Hide was not synchronous');
@@ -243,6 +253,11 @@ try {
         await assertBlank('private-blurred-portals');
         await page.evaluate(() => document.querySelector('dialog').close());
       }
+      if (cycle === 1) {
+        await assertBlank('private-blurred-popover');
+        await page.evaluate(() => document.querySelector('[popover]').hidePopover?.());
+      }
+      if (cycle === 8) await assertBlank('private-blurred-last-cycle');
       const event = ['focus', 'visibilitychange', 'pageshow'][cycle % 3];
       revealTimes.push(await page.evaluate(event => new Promise((resolve, reject) => {
         const start = performance.now();
@@ -255,6 +270,7 @@ try {
       await page.waitForFunction(() => document.documentElement.dataset.webSessionConcealed !== 'true');
       assert.equal(await page.locator('body').evaluate(element => getComputedStyle(element).opacity), '1');
     }
+    await page.evaluate(() => document.querySelector('#stress-grid').remove());
     assert.ok(Math.max(...hideTimes) < 100, 'Fixture hide must remain synchronous');
     assert.ok(Math.max(...revealTimes) < 1000, 'Fixture reveal must not add an artificial wait');
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
