@@ -156,7 +156,7 @@ export default async function RootLayout({
         <GroupProvider catalog={groupCatalog}>
           <AppStateProvider
             areAdminDebugToolsEnabled={ADMIN_DEBUG_TOOLS_ENABLED}
-            referenceCodesEnabled={configuration.PANEL_MEDIA_REFERENCE_CODES_ENABLED !== '0'}
+            referenceCodesEnabled={configuration.PANEL_MEDIA_REFERENCE_CODES_ENABLED === '1'}
           >
             <AppTextProvider>
               <SelectMediaProvider>

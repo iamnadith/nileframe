@@ -125,7 +125,7 @@ const FORM_METADATA = (
   },
   referenceCode: {
     section: 'text',
-    label: 'reference code',
+    label: 'Reference',
     note: 'Optional. Unique within this panel; codes are not case-sensitive.',
     spellCheck: false,
     validate: referenceCodeValidationMessage,

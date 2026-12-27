@@ -2348,7 +2348,7 @@ const MediaLargeContent = memo(function MediaLargeContent({
                   {showVideoMeta &&
                   <ul className="text-medium space-y-1">
                     {showReferenceCode && <li className="break-words">
-                      Reference code · <span className="normal-case">
+                      Reference · <span className="normal-case">
                         {photo.referenceCode}
                       </span>
                     </li>}
