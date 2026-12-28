@@ -82,11 +82,24 @@ export async function ensureProcessorActions(token: string, owner: string, id: s
     if (!(await github<{ enabled: boolean }>(token, `${base}/actions/permissions`)).enabled) throw new Error('GitHub policy prevents enabling Actions.');
   }
   const workflow = `${base}/actions/workflows/${WORKFLOW}`;
-  const status = await github<{ state: string }>(token, workflow);
+  // Newly enabled forks can expose the YAML before the Actions index.
+  // Retry only the read, never a dispatch or a denied permission change.
+  async function readWorkflow() {
+    for (let attempt = 0; ; attempt++) {
+      try { return await github<{ state: string }>(token, workflow); }
+      catch (error) {
+        if (!(error instanceof GithubRequestError) || error.status !== 404) throw error;
+        if (attempt === 3) throw new GithubRequestError(404,
+          'GitHub has not indexed the managed processor workflow. Nileframe will retry automatically.');
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+  }
+  const status = await readWorkflow();
   if (status.state === 'active') return;
   if (!['disabled_fork', 'disabled_inactivity', 'disabled_manually'].includes(status.state)) throw new Error('The processor workflow is unavailable. Synchronize the repository.');
   await github(token, workflow + '/enable', { method: 'PUT' });
-  if ((await github<{ state: string }>(token, workflow)).state !== 'active') throw new Error('GitHub has not enabled the processor workflow yet. It will retry.');
+  if ((await readWorkflow()).state !== 'active') throw new Error('GitHub has not enabled the processor workflow yet. It will retry.');
 }
 
 
@@ -244,7 +257,7 @@ export async function synchronizeRepository(account: Account, repo: SavedReposit
           url: hookUrl, content_type: 'json', insecure_ssl: '0', secret: oauth.webhookSecret,
         } }) });
     }
-    await execute('UPDATE nileframe_github_repositories SET full_name=$2,branch=$3,ready_sha=$4,source_sha=$5,updated_at=now() WHERE id=$1', [repo.id, target.full_name, branch, sha, sourceCommit.sha]);
+    await execute('UPDATE nileframe_github_repositories SET full_name=$2,branch=$3,ready_sha=$4,source_sha=$5,updated_at=now(),actions_checked_at=CASE WHEN $6 THEN now() END WHERE id=$1', [repo.id, target.full_name, branch, sha, sourceCommit.sha, account.enabled && repo.enabled]);
     await execute('UPDATE nileframe_github_accounts SET failure_count=0,backoff_until=NULL,error=NULL WHERE id=$1', [account.id]);
   });
 }

@@ -182,3 +182,18 @@ it('revoking the owning administrator pauses dispatch and drains existing reserv
 });
 
 jest.mock('./configuration', () => ({ githubOAuthSettings: async () => ({ clientId: 'fixture-client', clientSecret: 'fixture-secret', webhookSecret: '', cronSecret: '', panelUrl: 'https://panel.example.test' }) }));
+it('activates an idle enabled fork without dispatching or polling Actions each tick', async () => {
+  mockDemand = 0;
+  await reconcileManagedWorkers();
+  await reconcileManagedWorkers();
+  expect(mockActionsReady).toHaveBeenCalledTimes(1);
+  expect(mockActionsReady).toHaveBeenCalledWith('fixture-token', '22', '11', 'fixture/renamed');
+  expect(mockDispatches).toHaveLength(0);
+  await mockQuery("UPDATE nileframe_github_repositories SET actions_checked_at=now()-interval '2 hours',enabled=false");
+  await reconcileManagedWorkers();
+  expect(mockActionsReady).toHaveBeenCalledTimes(1);
+  await mockQuery('UPDATE nileframe_github_repositories SET enabled=true');
+  await reconcileManagedWorkers();
+  expect(mockActionsReady).toHaveBeenCalledTimes(2);
+  expect(mockDispatches).toHaveLength(0);
+});

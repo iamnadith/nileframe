@@ -38,7 +38,9 @@ export async function POST(request: Request) {
     switch (data.action) {
       case 'configure': {
         if (!Number.isInteger(data.limit) || data.limit < 1 || data.limit > 5 || typeof data.enabled !== 'boolean') return json({ error: 'Choose a worker limit from 1 through 5.' }, 400);
-        await query('UPDATE nileframe_github_accounts SET enabled=$2,worker_limit=$3 WHERE id=$1', [account.id, data.enabled, data.limit]);
+        await query(`UPDATE nileframe_github_accounts SET enabled=$2,worker_limit=$3,
+          provision_state=CASE WHEN $2 AND NOT enabled AND provision_state='ready' THEN 'sync' ELSE provision_state END
+          WHERE id=$1`, [account.id, data.enabled, data.limit]);
         if (!data.enabled) await query('UPDATE nileframe_github_runs SET state=\'draining\' WHERE account_id=$1 AND state=ANY($2)', [account.id, ACTIVE_STATES]);
         else await query(`WITH ranked AS (SELECT id,row_number() OVER(ORDER BY busy DESC,created_at,id) AS position
           FROM nileframe_github_runs WHERE account_id=$1 AND state=ANY($2)) UPDATE nileframe_github_runs

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS nileframe_github_repositories (
   full_name text NOT NULL, branch text NOT NULL, enabled boolean NOT NULL DEFAULT false,
   ready_sha text, updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE nileframe_github_repositories ADD COLUMN IF NOT EXISTS actions_checked_at timestamptz;
 CREATE TABLE IF NOT EXISTS nileframe_github_runs (
   id uuid PRIMARY KEY, account_id text NOT NULL REFERENCES nileframe_github_accounts(id),
   repository_id text NOT NULL REFERENCES nileframe_github_repositories(id),

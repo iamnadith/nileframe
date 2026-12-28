@@ -51,3 +51,18 @@ it('does not attempt to resurrect a deleted workflow', async () => {
   state = 'deleted'; await expect(check()).rejects.toThrow('unavailable');
   expect(requests.every(row => row.method === 'GET')).toBe(true);
 });
+it('waits for a fork to appear in the Actions index after repository enablement', async () => {
+  enabled = false; state = 'disabled_fork';
+  const api = global.fetch;
+  let missing = true;
+  global.fetch = async (input, init) => {
+    if (missing && String(input).endsWith('/' + WORKFLOW)) {
+      missing = false;
+      return new Response(null, { status: 404 });
+    }
+    return api(input, init);
+  };
+  await check();
+  expect(state).toBe('active');
+  expect(requests.filter(request => request.method === 'PUT')).toHaveLength(2);
+});
