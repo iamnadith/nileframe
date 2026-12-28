@@ -1,4 +1,5 @@
 import 'server-only';
+import { ACTIVE_STATES } from './policy';
 import { serverProcessorInventory } from '../server-devices';
 import { query, withPostgresTransaction } from '@/platforms/postgres';
 import { ensureProcessorDevices } from '@/access/processor-devices';
@@ -20,7 +21,7 @@ export type SavedRepository = { id: string; account_id: string; full_name: strin
   branch: string; enabled: boolean; ready_sha: string | null; source_sha?: string | null };
 export type ManagedRun = { id: string; account_id: string; repository_id: string; repository_name: string;
   branch: string; sha: string; state: string; github_run_id: string | null; attempt: string | null;
-  start_before: Date; claim_until: Date; credential_receipt: string | null };
+  stop_requested?: boolean; start_before: Date; claim_until: Date; credential_receipt: string | null };
 
 export async function workerInventory(owner: string) {
   await ensureManagedWorkers();
@@ -29,9 +30,11 @@ export async function workerInventory(owner: string) {
     query(`SELECT r.id,r.account_id,r.full_name,r.branch,r.enabled,r.ready_sha FROM nileframe_github_repositories r
       JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1 ORDER BY r.full_name`, [owner]),
     query(`SELECT r.id,r.account_id,r.repository_id,r.repository_name,r.state,r.github_run_id,r.conclusion,r.url,
-      r.created_at,r.touched_at,r.busy,r.claim_until FROM nileframe_github_runs r
+      r.created_at,r.touched_at,r.busy,r.claim_until,r.stop_requested FROM nileframe_github_runs r
       JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1
-      ORDER BY r.created_at DESC LIMIT 100`, [owner]),
+      ORDER BY (r.state=ANY($2)) DESC,r.created_at DESC LIMIT
+        (100 + (SELECT count(*) FROM nileframe_github_runs g JOIN nileframe_github_accounts x ON x.id=g.account_id
+          WHERE x.owner=$1 AND g.state=ANY($2)))`, [owner, ACTIVE_STATES]),
     githubOAuthSettings(),
     serverProcessorInventory(owner),
   ]);

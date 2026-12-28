@@ -45,12 +45,12 @@ export async function revokeProcessorDevice(owner: string, id: string) {
 export async function authenticateProcessorDevice(credential: string) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(credential)) return null;
   await ensureProcessorDevices();
-  const service = await query<{ id: string; owner: string; kind: string }>(`
+  const service = await query<{ id: string; owner: string; kind: string; paused: boolean }>(`
     UPDATE nileframe_processor_devices d SET touched_at=now(),expires_at=now()+interval '90 days'
     FROM auth_users u WHERE d.owner=u.id AND d.kind='server'
       AND u.status='active' AND u.role IN ('admin','superadmin')
       AND d.credential_hash=$1 AND d.expires_at>now() AND d.revoked_at IS NULL
-    RETURNING d.id,d.owner,d.kind
+    RETURNING d.id,d.owner,d.kind,d.paused
   `, [digest(credential)]);
   if (service.rows[0]) return service.rows[0];
   if (!(await query("SELECT to_regclass('nileframe_connector_settings') AS name")).rows[0]?.name) return null;

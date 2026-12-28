@@ -49,7 +49,7 @@ export async function redeemProcessorSetup(code: string, credential: string, ins
 
 export async function serverProcessorInventory(owner: string) {
   await ensureProcessorDevices();
-  return (await query(`SELECT id,name,touched_at,expires_at,revoked_at,
+  return (await query(`SELECT id,name,touched_at,expires_at,revoked_at,paused,
     (revoked_at IS NULL AND expires_at>now() AND touched_at>now()-interval '2 minutes') AS online
     FROM nileframe_processor_devices WHERE owner=$1 AND kind='server' ORDER BY name,id`, [owner])).rows;
 }
@@ -62,6 +62,14 @@ export async function processorSetupStatus(owner: string, code: string) {
     LEFT JOIN nileframe_processor_devices d ON d.id=s.device_id WHERE s.owner=$1 AND s.token_hash=$2`, [owner, hash(code)]);
   return { state: !setup || setup.revoked_at ? 'expired' : setup.redeemed_at ? setup.online ? 'online' : 'registered'
     : new Date(setup.expires_at).getTime() <= Date.now() ? 'expired' : 'waiting' };
+}
+
+export async function pauseServerProcessor(owner: string, id: string, paused: boolean) {
+  if (!uuidPattern.test(id)) throw new Error('Invalid worker.');
+  await ensureProcessorDevices();
+  const updated = await query(`UPDATE nileframe_processor_devices SET paused=$3
+    WHERE id=$1 AND owner=$2 AND kind='server' AND revoked_at IS NULL RETURNING id`, [id, owner, paused]);
+  return !!updated.rows.length;
 }
 
 export async function revokeServerProcessor(owner: string, id: string) {

@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { authenticateProcessorDevice, ensureProcessorDevices, registerProcessorDevice } from '@/access/processor-devices';
-import { createProcessorSetup, redeemProcessorSetup, processorSetupStatus, revokeServerProcessor, serverProcessorInventory } from './server-devices';
+import { pauseServerProcessor, createProcessorSetup, redeemProcessorSetup, processorSetupStatus, revokeServerProcessor, serverProcessorInventory } from './server-devices';
 
 let mockPool: Pool;
 jest.mock('@/platforms/postgres', () => ({
@@ -108,6 +108,15 @@ const credential = () => randomBytes(32).toString('base64url');
     await revokeServerProcessor(owner, hosts[0].instance);
     expect(await authenticateProcessorDevice(hosts[0].key)).toBeNull();
     expect(await authenticateProcessorDevice(hosts[1].key)).not.toBeNull();
+  });
+  it('pauses and resumes one service without disabling its credentials', async () => {
+    const a = await enroll(), b = await enroll();
+    expect(await pauseServerProcessor(other, a.instance, true)).toBe(false);
+    expect(await pauseServerProcessor(owner, a.instance, true)).toBe(true);
+    expect(await authenticateProcessorDevice(a.key)).toMatchObject({ paused: true });
+    expect(await authenticateProcessorDevice(b.key)).toMatchObject({ paused: false });
+    expect(await pauseServerProcessor(owner, a.instance, false)).toBe(true);
+    expect(await authenticateProcessorDevice(a.key)).toMatchObject({ paused: false });
   });
   it('isolates inventory, status and revocation by administrator', async () => {
     const setup = await enroll();

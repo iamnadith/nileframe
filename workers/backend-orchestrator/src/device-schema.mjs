@@ -8,6 +8,7 @@ export const processorDeviceSchema = `
     media_id text PRIMARY KEY,
     device_id uuid NOT NULL REFERENCES nileframe_processor_devices(id)
   );
+  ALTER TABLE nileframe_processor_devices ADD COLUMN IF NOT EXISTS paused boolean NOT NULL DEFAULT false;
   ALTER TABLE nileframe_processor_devices ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'desktop';
   CREATE TABLE IF NOT EXISTS nileframe_processor_setups (
     token_hash text PRIMARY KEY, owner uuid NOT NULL, device_id uuid NOT NULL UNIQUE,

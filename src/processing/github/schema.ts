@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS nileframe_github_runs (
 );
 ALTER TABLE nileframe_github_repositories ADD COLUMN IF NOT EXISTS seen_generation uuid;
 ALTER TABLE nileframe_github_repositories ADD COLUMN IF NOT EXISTS source_sha text;
+ALTER TABLE nileframe_github_runs ADD COLUMN IF NOT EXISTS stop_requested boolean NOT NULL DEFAULT false;
+ALTER TABLE nileframe_github_runs ADD COLUMN IF NOT EXISTS cancel_sent_at timestamptz;
 ALTER TABLE nileframe_github_runs ADD COLUMN IF NOT EXISTS dispatch_attempted_at timestamptz;
 CREATE INDEX IF NOT EXISTS nileframe_github_runs_active ON nileframe_github_runs(account_id,state);
 CREATE INDEX IF NOT EXISTS nileframe_github_runs_recent ON nileframe_github_runs(created_at DESC);

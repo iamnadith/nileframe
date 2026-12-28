@@ -39,7 +39,7 @@ try {
   started = true;
   const admin = new Pool({ connectionString: connectionString.replace('/' + database + '?', '/postgres?') });
   try { await admin.query(`CREATE DATABASE ${database}`); } finally { await admin.end(); }
-  const args = ['exec', 'jest', 'src/processing/github/pool.test.ts', 'src/processing/github/policy.test.ts', '--runInBand'];
+  const args = ['exec', 'jest', 'src/processing/github/pool.test.ts', 'src/processing/github/policy.test.ts', 'src/processing/server-devices.test.ts', 'src/processing/github/processor-api.test.ts', 'src/processing/github/actions-readiness.test.ts', '--runInBand'];
   const result = await run(process.platform === 'win32' ? 'cmd.exe' : 'pnpm', process.platform === 'win32' ? ['/d', '/c', 'pnpm ' + args.join(' ')] : args,
     { env: { ...process.env, NILEFRAME_WORKER_TEST_DATABASE_URL: connectionString } });
   await writeFile(join(folder, 'tests.log'), result.output);

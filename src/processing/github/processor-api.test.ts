@@ -2,7 +2,7 @@
 import { GET, POST } from '../../../app/api/v1/processor/[...operation]/route';
 const id = '11111111-1111-4111-8111-111111111111';
 let mockManaged: { id: string; owner: string; managed: true; mayClaim: boolean } | null;
-let mockDesktop: { id: string; owner: string; kind?: string } | null;
+let mockDesktop: { id: string; owner: string; kind?: string; paused?: boolean } | null;
 let mockSourceUrl = 'https://storage.example.test/assigned.mp4';
 const mockForward = jest.fn(async (_transport: unknown, path: string, _init: RequestInit) => Response.json(
   path.startsWith('/jobs/config') ? { claimLimit: 3, processorRegistrationEnabled: true } : { ok: true }));
@@ -102,4 +102,14 @@ it('identifies server heartbeats without labelling them as desktop clients', asy
   mockManaged = null; mockDesktop = { id, owner: 'fixture-owner', kind: 'server' };
   expect((await POST(request('processors/heartbeat', 'POST'), context('processors/heartbeat'))).status).toBe(200);
   expect(JSON.parse(String(mockForward.mock.calls[0][2].body))).toMatchObject({ processorId: id, platform: 'self-hosted' });
+});
+
+it('prevents paused servers from receiving registrations or media while permitting assigned completion', async () => {
+  mockManaged = null;
+  mockDesktop = { id, owner: 'fixture-owner', kind: 'server', paused: true };
+  expect(await (await GET(request('jobs/claim'), context('jobs/claim'))).json()).toMatchObject({ jobs: [], paused: true });
+  await POST(request('registration/jobs/run', 'POST'), context('registration/jobs/run'));
+  expect(mockForward).not.toHaveBeenCalled();
+  await POST(request('jobs/complete', 'POST', 'assigned-media'), context('jobs/complete'));
+  expect(mockForward).toHaveBeenCalledTimes(1);
 });

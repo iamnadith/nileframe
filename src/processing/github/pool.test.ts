@@ -2,7 +2,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { randomUUID } from 'node:crypto';
 import { managedWorkerSchema } from './schema';
-import { reconcileManagedWorkers } from './pool';
+import type { Account } from './store';
+import { reconcileManagedWorkers, stopManagedRun } from './pool';
 import { Pool } from 'pg';
 jest.setTimeout(30000);
 let mockDb: PGlite, mockTail: Promise<unknown> = Promise.resolve();
@@ -37,6 +38,7 @@ jest.mock('./security', () => ({ managedPanelOrigin: () => 'https://panel.exampl
 let mockDemand = 2, mockFailure = false, mockQueueUnavailable = false, mockQueueDrains = false;
 const mockActionsReady = jest.fn(async (..._args: unknown[]) => undefined);
 let mockRemote: { id: number; status: string; conclusion: string | null; display_title: string; head_sha: string; path: string; html_url: string }[] = [];
+const mockCancellations: string[] = [];
 const mockDispatches: { reservation: string; repository: string }[] = [];
 jest.mock('../transport', () => ({ supportsProcessorDevices: async () => true, getProcessingTransport: async () => ({ ready: true,
   settings: { orchestratorEnabled: true, videoProcessingEnabled: true, processorRegistrationEnabled: false } }),
@@ -60,6 +62,7 @@ jest.mock('./client', () => ({ GithubRequestError: class extends Error {}, githu
       if (mockFailure) throw new Error('Simulated dispatch response loss');
       return undefined;
     }
+    if (path.endsWith('/cancel')) { mockCancellations.push(path); return; }
     if (path.includes('/actions/runs/')) return mockRemote.find(run => String(run.id) === path.split('/').at(-1));
     if (path.includes('/actions/runs?')) {
       const status = new URL('https://api.github.com' + path).searchParams.get('status');
@@ -196,4 +199,28 @@ it('activates an idle enabled fork without dispatching or polling Actions each t
   await reconcileManagedWorkers();
   expect(mockActionsReady).toHaveBeenCalledTimes(2);
   expect(mockDispatches).toHaveLength(0);
+});
+
+it('stops only the requested worker even before a run ID arrives and waits for confirmation', async () => {
+  const account = { id: '22', owner } as Account;
+  await reconcileManagedWorkers();
+  mockDemand = 0;
+  const [a, b] = mockDispatches.map(row => row.reservation);
+  expect(await stopManagedRun({ ...account, owner: randomUUID() }, a, true)).toBe(false);
+  expect(await stopManagedRun(account, a, true)).toBe(true);
+  expect(await stopManagedRun(account, b, false)).toBe(true);
+  mockRemote = [a, b].map((id, index) => ({ id: 701 + index, status: 'in_progress', conclusion: null,
+    display_title: 'Nileframe processor ' + id, path: '.github/workflows/managed-processor.yml',
+    head_sha: 'a'.repeat(40), html_url: 'https://github.com/fixture/renamed/actions/runs/' + (701 + index) }));
+  await reconcileManagedWorkers();
+  await reconcileManagedWorkers();
+  expect(await counts()).toBe(2);
+  expect(mockCancellations).toEqual(['/repos/fixture/renamed/actions/runs/701/cancel']);
+  expect((await mockQuery("SELECT count(*)::int AS n FROM nileframe_github_runs WHERE state='draining'")).rows[0].n).toBe(2);
+  mockRemote[0].status = 'completed'; mockRemote[0].conclusion = 'cancelled';
+  await reconcileManagedWorkers();
+  expect(await counts()).toBe(1);
+  expect(await stopManagedRun(account, a, true)).toBe(false);
+  expect(await stopManagedRun(account, b, true)).toBe(true);
+  expect(mockCancellations.at(-1)).toBe('/repos/fixture/renamed/actions/runs/702/cancel');
 });

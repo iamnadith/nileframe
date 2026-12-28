@@ -11,6 +11,41 @@ import { githubOAuthSettings } from './configuration';
 type RemoteRun = { id: number; status: string; conclusion: string | null; display_title: string;
   html_url: string; head_sha: string; run_attempt: number; path: string };
 
+// Persist the claim fence before calling GitHub. A late run ID is picked up by
+// reconciliation. Only confirmed terminal runs release their active assignments.
+export async function stopManagedRun(account: Account, id: string, immediate: boolean) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return false;
+  const run = (await query<ManagedRun>(`UPDATE nileframe_github_runs SET
+    state=CASE WHEN state='reserved' AND dispatch_attempted_at IS NULL AND github_run_id IS NULL THEN 'rejected' ELSE 'draining' END,
+    completed_at=CASE WHEN state='reserved' AND dispatch_attempted_at IS NULL AND github_run_id IS NULL THEN now() ELSE completed_at END,
+    stop_requested=stop_requested OR $4 WHERE id=$1 AND account_id=$2 AND state=ANY($3)
+    AND EXISTS(SELECT 1 FROM nileframe_github_accounts WHERE id=$2 AND owner=$5) RETURNING *`,
+  [id, account.id, ACTIVE_STATES, immediate, account.owner])).rows[0];
+  if (!run) return false;
+  if (immediate && run.github_run_id) {
+    const token = await githubToken(account);
+    const repo = await github<{ id: number; owner: { id: number }; full_name: string }>(token, `/repositories/${run.repository_id}`);
+    if (String(repo.id) !== run.repository_id || String(repo.owner.id) !== account.id) throw new Error('Repository ownership changed.');
+    await cancelManagedRun(token, run, repo.full_name, run.github_run_id);
+  }
+  return true;
+}
+
+async function cancelManagedRun(token: string, run: ManagedRun, repository: string, remoteId: string) {
+  if (!/^\d+$/.test(remoteId)) throw new Error('Invalid GitHub run ID.');
+  const sent = await query(`UPDATE nileframe_github_runs SET cancel_sent_at=now()
+    WHERE id=$1 AND account_id=$2 AND repository_id=$3 AND github_run_id=$4 AND stop_requested AND state='draining'
+    AND (cancel_sent_at IS NULL OR cancel_sent_at<now()-interval '1 minute') RETURNING id`,
+  [run.id, run.account_id, run.repository_id, remoteId]);
+  if (!sent.rowCount) return;
+  try {
+    await github(token, `${repoPath(repository)}/actions/runs/${remoteId}/cancel`, { method: 'POST' });
+  } catch (error) {
+    // GitHub returns 409 when the run has already ended. Refresh it normally.
+    if (!(error instanceof GithubRequestError && error.status === 409)) throw error;
+  }
+}
+
 async function recordRun(run: ManagedRun, match: RemoteRun, state: string, conclusion = match.conclusion) {
   await withPostgresTransaction(async client => {
     await client.query(`UPDATE nileframe_github_runs SET github_run_id=$2,
@@ -116,6 +151,7 @@ export async function reconcileAccount(account: Account, dispatchAllowed = true)
         const state = match.status === 'completed' ? 'completed' : run.state === 'draining' ? 'draining' :
           match.status === 'in_progress' ? 'in_progress' : 'queued';
         await recordRun(run, match, state);
+        if (run.stop_requested && state !== 'completed') await cancelManagedRun(token, run, repo.full_name, String(match.id));
       }
       external += remote.filter(item => item.status !== 'completed' && !matched.has(item.id)).length;
     }

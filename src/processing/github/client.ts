@@ -58,7 +58,8 @@ export async function github<T = any>(token: string, path: string, init: Request
     if (response.status === 403 || response.status === 429) throw new GithubRequestError(response.status, 'GitHub denied the request. Check repo/workflow scopes, organization SSO, Actions policy and rate limits.');
     throw new GithubRequestError(response.status, `GitHub API request failed (HTTP ${response.status}).`);
   }
-  return response.status === 204 ? undefined as T : await response.json();
+  if (response.status === 204 || (response.status === 202 && path.endsWith('/cancel'))) return undefined as T;
+  return await response.json();
 }
 export const repoPath = (name: string) => {
   if (!/^[\w.-]+\/[\w.-]+$/.test(name)) throw new Error('Invalid GitHub repository name');

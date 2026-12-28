@@ -22,8 +22,8 @@ type Account = { id: string; login: string; enabled: boolean; worker_limit: numb
   provision_state: string; discovery_page: number; backoff_until: string | null; external_active: number };
 type Repository = { id: string; account_id: string; full_name: string; enabled: boolean; ready_sha: string | null };
 type Run = { id: string; account_id: string; repository_name: string; state: string; url: string | null;
-  busy: boolean; conclusion: string | null; created_at: string; github_run_id?: string; touched_at?: string };
-type ServerWorker = { id: string; name: string; online: boolean; touched_at: string; revoked_at: string | null };
+  busy: boolean; stop_requested?: boolean; conclusion: string | null; created_at: string; github_run_id?: string; touched_at?: string };
+type ServerWorker = { id: string; name: string; online: boolean; paused?: boolean; touched_at: string; revoked_at: string | null };
 type Inventory = { accounts: Account[]; repositories: Repository[]; runs: Run[]; oauthConfigured: boolean; servers?: ServerWorker[] };
 const activeStates = new Set(['reserved', 'uncertain', 'queued', 'in_progress', 'draining']);
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not checked yet';
@@ -85,12 +85,36 @@ export default function WorkersConsole({ initialStatus, configuration, configura
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'The operation could not be completed.');
       generation.current += 1;
-      setInventory(data); setReadError(''); setConfirm(undefined); setNotice('Worker settings updated.');
+      setInventory(data); setReadError(''); setConfirm(undefined); setNotice(payload.action === 'cancel' ? 'Stop requested. Waiting for GitHub to confirm the run has ended.' :
+        payload.action === 'drain' ? 'This worker will finish its current work and take no new jobs.' :
+          payload.action === 'pause-server' ? payload.paused ? 'Paused new jobs for this server.' : 'Server can accept jobs again.' :
+            'Worker settings updated.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'The operation could not be completed.'); }
     finally { setBusy(false); }
   };
   const active = inventory?.runs.filter(run => activeStates.has(run.state)) ?? [];
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
+  const history = inventory?.runs.filter(run => !activeStates.has(run.state)).slice(0, 100) ?? [];
+  const runList = (runs: Run[]) => (<ul className="flex min-w-0 flex-col divide-y divide-border">{runs.map(run => <li key={run.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
+            <div className="flex flex-col gap-2"><h3 className="break-all text-sm font-medium">{run.repository_name} <span className="font-mono text-xs text-muted-foreground">#{run.github_run_id ?? run.id.slice(0, 8)}</span></h3>
+              <Badge variant="secondary">{run.state === 'draining' ? run.stop_requested ? 'Stopping' : 'Finishing current work' : run.state === 'in_progress' ? run.busy ? 'Processing' : 'Idle' : run.state.replaceAll('_', ' ')}{run.conclusion ? ` - ${run.conclusion}` : ''}</Badge></div>
+            <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Run identity</summary><div className="flex flex-col gap-1 pt-2"><p className="break-all">{run.id}</p><p>{run.github_run_id ? `GitHub #${run.github_run_id}` : 'Awaiting GitHub confirmation'}</p><p>Started {date(run.created_at)}</p><p>Last heartbeat {date(run.touched_at ?? null)}</p></div></details>
+            <div className="flex flex-wrap gap-2">{run.url && <Button size="sm" variant="outline" render={<a href={run.url} target="_blank" rel="noreferrer" />}><ExternalLink data-icon="inline-start" />Logs</Button>}
+              {activeStates.has(run.state) && <>
+                {run.state !== 'draining' && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={() => void act({ action: 'drain', account: run.account_id, run: run.id })}>Finish current job</Button>}
+                <Button size="sm" variant="destructive" disabled={busy || run.stop_requested} onClick={() => setConfirm({
+                  title: `Stop worker #${run.github_run_id ?? run.id.slice(0, 8)}?`,
+                  description: `${run.repository_name} will stop taking jobs immediately. Unfinished processing returns to the queue once GitHub confirms the run has ended. Automatic scheduling may start a replacement.`,
+                  payload: { action: 'cancel', account: run.account_id, run: run.id },
+                })}>{run.stop_requested ? 'Stop requested' : 'Stop now'}</Button>
+              </>}
+            </div>
+          </li>)}</ul>);
+  const activeWorkers = active.length > 0 && <WorkerSection title="Active GitHub workers" icon={Activity}
+    description="Stopping a run keeps its account enabled. Pause the account to prevent replacements.">
+    {runList(active)}
+  </WorkerSection>;
   return <div className="flex w-full min-w-0 flex-col gap-2">
     <h1 className="sr-only">Workers</h1>
     <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-4">
@@ -103,13 +127,17 @@ export default function WorkersConsole({ initialStatus, configuration, configura
       {readError && <Alert variant="destructive" className="mt-5"><AlertDescription>{readError}</AlertDescription></Alert>}
       {busy && <p role="status" className="pt-4 text-sm text-muted-foreground">Applying changes...</p>}
       {notice && <p role="status" className="pt-4 text-sm text-muted-foreground">{notice}</p>}
-      <TabsContent value="queue">{tab === 'queue' && <BackendStats initialStatus={initialStatus} />}</TabsContent>
+      <TabsContent value="queue">{tab === 'queue' && <div className="flex min-w-0 flex-col gap-3">{activeWorkers}<BackendStats initialStatus={initialStatus} /></div>}</TabsContent>
       {configuration && <TabsContent value="configuration">{configuration}</TabsContent>}
       <TabsContent value="accounts" className="flex min-w-0 flex-col gap-3">
+        {tab === 'accounts' && activeWorkers}
         {servers.length > 0 && <><WorkerSection title="Local / server" icon={Server}>
           <ul className="flex min-w-0 flex-col divide-y divide-border">{servers.map(worker => <li key={worker.id} className="flex flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{worker.name}</h3><Badge variant={worker.online ? 'secondary' : 'outline'}>{worker.online ? 'Online' : 'Offline'}</Badge></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-medium">{worker.name}</h3><Badge variant={worker.online ? 'secondary' : 'outline'}>{worker.paused ? 'Paused' : worker.online ? 'Online' : 'Offline'}</Badge></div>
             <div className="flex flex-wrap items-center justify-between gap-3"><details className="min-w-0 text-xs text-muted-foreground"><summary className="cursor-pointer">Details</summary><div className="flex flex-col gap-1 pt-2"><p className="break-all">{worker.id}</p><p>Last seen {date(worker.touched_at)}</p></div></details>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'pause-server', id: worker.id, paused: !worker.paused })}>
+                {worker.paused ? 'Resume' : 'Pause new jobs'}
+              </Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirm({ title: `Revoke ${worker.name}?`, description: 'Stop this worker from accessing the panel. Unfinished jobs will return to the queue.', payload: { action: 'revoke-server', id: worker.id } })}>Revoke</Button></div>
           </li>)}</ul>
         </WorkerSection></>}
@@ -142,17 +170,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
             </div>
           </WorkerSection>
         </div>)}
-        {!!inventory?.runs.length && <><WorkerSection title="Recent runs" icon={Activity}>
-          <ul className="flex min-w-0 flex-col divide-y divide-border">{inventory.runs.map(run => <li key={run.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
-            <div className="flex flex-col gap-2"><h3 className="break-all text-sm font-medium">{run.repository_name}</h3>
-              <Badge variant="secondary">{run.state === 'in_progress' ? run.busy ? 'Processing' : 'Idle' : run.state.replaceAll('_', ' ')}{run.conclusion ? ` - ${run.conclusion}` : ''}</Badge></div>
-            <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Run identity</summary><div className="flex flex-col gap-1 pt-2"><p className="break-all">{run.id}</p><p>{run.github_run_id ? `GitHub #${run.github_run_id}` : 'Awaiting GitHub confirmation'}</p><p>Started {date(run.created_at)}</p><p>Last heartbeat {date(run.touched_at ?? null)}</p></div></details>
-            <div className="flex flex-wrap gap-2">{run.url && <Button size="sm" variant="outline" render={<a href={run.url} target="_blank" rel="noreferrer" />}><ExternalLink data-icon="inline-start" />Logs</Button>}
-              {activeStates.has(run.state) && <><Button size="sm" variant="outline" disabled={busy || run.state === 'draining'} onClick={() => void act({ action: 'drain', account: run.account_id, run: run.id })}>Drain</Button>
-                <Button size="sm" variant="ghost" disabled={busy || !run.url} onClick={() => setConfirm({ title: 'Cancel this GitHub run?', description: 'Stop the runner. Its unfinished jobs will return to the queue.', payload: { action: 'cancel', account: run.account_id, run: run.id } })}>Cancel</Button></>}
-            </div>
-          </li>)}</ul>
-        </WorkerSection></>}
+        {history.length > 0 && <WorkerSection title="Recent runs" icon={Activity}>{runList(history)}</WorkerSection>}
       </TabsContent>
     </Tabs>
     <Dialog open={adding} onOpenChange={next => { if (!setupBusy) setAdding(next); }}><DialogContent className="max-h-[85dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add worker</DialogTitle><DialogDescription>Choose where it runs.</DialogDescription></DialogHeader>
@@ -160,6 +178,6 @@ export default function WorkersConsole({ initialStatus, configuration, configura
     </DialogContent></Dialog>
     <Dialog open={Boolean(confirm)} onOpenChange={open => { if (!open && !busy) setConfirm(undefined); }}><DialogContent><DialogHeader><DialogTitle>{confirm?.title}</DialogTitle><DialogDescription>{confirm?.description}</DialogDescription></DialogHeader>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setConfirm(undefined)}>Keep current setup</Button><Button variant="destructive" disabled={busy} onClick={() => confirm && void act(confirm.payload)}>{busy ? 'Working…' : 'Confirm'}</Button></DialogFooter></DialogContent></Dialog>
+      <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setConfirm(undefined)}>{confirm?.payload.action === 'cancel' ? 'Keep running' : 'Keep current setup'}</Button><Button variant="destructive" disabled={busy} onClick={() => confirm && void act(confirm.payload)}>{busy ? 'Working…' : confirm?.payload.action === 'cancel' ? 'Stop worker' : 'Confirm'}</Button></DialogFooter></DialogContent></Dialog>
   </div>;
 }

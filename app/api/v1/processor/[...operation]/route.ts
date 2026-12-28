@@ -59,6 +59,9 @@ async function handler(request: Request, context: { params: Promise<{ operation:
     const init: RequestInit & { duplex?: 'half' } = { method: request.method, cache: 'no-store' };
     const headers = new Headers();
     const processorJob = request.headers.get('x-processor-job');
+    if (service && 'paused' in device && device.paused && (operation === 'jobs/claim' || operation === 'registration/jobs/run')) {
+      return Response.json({ jobs: [], claimed: 0, registered: 0, paused: true }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     if (managed && !managed.mayClaim && (operation === 'jobs/claim' || operation === 'registration/jobs/run')) {
       return Response.json({ jobs: [], claimed: 0, registered: 0, draining: true }, { headers: { 'Cache-Control': 'no-store' } });
     }

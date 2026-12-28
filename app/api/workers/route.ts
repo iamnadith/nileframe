@@ -1,11 +1,11 @@
 import { query, withPostgresTransaction } from '@/platforms/postgres';
 import { workerAdministrator, WorkerAccessError } from '@/processing/github/security';
 import { ensureManagedWorkers, workerInventory, type Account, type SavedRepository } from '@/processing/github/store';
-import { discoverRepositories, github, githubToken, repoPath, synchronizeRepository } from '@/processing/github/client';
-import { reconcileManagedWorkers } from '@/processing/github/pool';
+import { discoverRepositories, synchronizeRepository } from '@/processing/github/client';
+import { reconcileManagedWorkers, stopManagedRun } from '@/processing/github/pool';
 import { ACTIVE_STATES } from '@/processing/github/policy';
 import { after } from 'next/server';
-import { revokeServerProcessor } from '@/processing/server-devices';
+import { pauseServerProcessor, revokeServerProcessor } from '@/processing/server-devices';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -25,6 +25,11 @@ export async function POST(request: Request) {
     const text = await request.text();
     if (text.length > 4096) return json({ error: 'Request is too large.' }, 413);
     const data = JSON.parse(text);
+    if (data.action === 'pause-server') {
+      if (typeof data.paused !== 'boolean' || !await pauseServerProcessor(owner, String(data.id ?? ''), data.paused))
+        return json({ error: 'Server worker was not found.' }, 404);
+      return json(await workerInventory(owner));
+    }
     if (data.action === 'revoke-server') {
       await revokeServerProcessor(owner, String(data.id ?? ''));
       return json(await workerInventory(owner));
@@ -69,18 +74,8 @@ export async function POST(request: Request) {
       }
       case 'drain':
       case 'cancel': {
-        const run = (await query<{ id: string; github_run_id: string | null; repository_id: string }>(
-          'SELECT id,github_run_id,repository_id FROM nileframe_github_runs WHERE id=$1 AND account_id=$2 AND state=ANY($3)',
-          [String(data.run ?? ''), account.id, ACTIVE_STATES])).rows[0];
-        if (!run) return json({ error: 'Active run was not found.' }, 404);
-        if (data.action === 'cancel') {
-          if (!run.github_run_id) return json({ error: 'GitHub has not confirmed this dispatch. Reconcile before cancelling.' }, 409);
-          const token = await githubToken(account);
-          const repo = await github<any>(token, `/repositories/${run.repository_id}`);
-          if (String(repo.owner.id) !== account.id) throw new Error('Repository ownership changed.');
-          await github(token, `${repoPath(repo.full_name)}/actions/runs/${run.github_run_id}/cancel`, { method: 'POST' });
-        }
-        await query('UPDATE nileframe_github_runs SET state=\'draining\' WHERE id=$1', [run.id]);
+        if (!await stopManagedRun(account, String(data.run ?? ''), data.action === 'cancel'))
+          return json({ error: 'Active run was not found.' }, 404);
         break;
       }
       case 'disconnect': {

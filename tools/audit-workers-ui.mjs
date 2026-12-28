@@ -95,7 +95,9 @@ const server=createServer(async(req,res)=>{
   res.setHeader('content-type','application/json');let body='';for await(const chunk of req)body+=chunk;
   if(req.method==='POST')requests.push({path,...JSON.parse(body||'{}')});
   if(path==='/api/workers'){
-   if(req.method==='POST'){const data=JSON.parse(body);if(data.action==='configure'){account.worker_limit=data.limit;account.enabled=data.enabled}if(data.action==='disconnect'){res.statusCode=409;return res.end(JSON.stringify({error:'Wait for its active runs to finish.'}))}if(data.action==='revoke-server')inventory.servers.find(worker=>worker.id===data.id).revoked_at=now;}
+   if(req.method==='POST'){const data=JSON.parse(body);if(data.action==='configure'){account.worker_limit=data.limit;account.enabled=data.enabled}if(data.action==='disconnect'){res.statusCode=409;return res.end(JSON.stringify({error:'Wait for its active runs to finish.'}))}if(data.action==='pause-server')inventory.servers.find(worker=>worker.id===data.id).paused=data.paused;
+   if(['cancel','drain'].includes(data.action)){const run=inventory.runs.find(row=>row.id===data.run);run.state='draining';run.stop_requested=data.action==='cancel';}
+   if(data.action==='revoke-server')inventory.servers.find(worker=>worker.id===data.id).revoked_at=now;}
    else if(failRead){res.statusCode=503;return res.end(JSON.stringify({error:'Temporary inventory outage'}))}
    return res.end(JSON.stringify(inventory));
   }
@@ -237,7 +239,20 @@ try{
  await page.getByRole('button',{name:'Add worker',exact:true}).click();dialog=page.getByRole('dialog');await dialog.getByRole('tab',{name:'Local / server',exact:true}).click();await dialog.getByLabel('Worker name',{exact:true}).fill('NAS server');await dialog.getByRole('button',{name:'Create setup command',exact:true}).click();await dialog.getByRole('button',{name:'Copy command',exact:true}).waitFor();
  let command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('-Instance'));assert.ok(!command.includes('BACKEND_PROCESSOR_SHARED_SECRET'));await dialog.getByRole('button',{name:'Ubuntu / Linux',exact:true}).click();command=await dialog.getByLabel('Worker setup command').textContent();assert.ok(command.includes('sudo bash'));await dialog.getByRole('button',{name:'Copy command',exact:true}).click();assert.equal(await page.evaluate(()=>window.__copied),command);assert.equal(requests.filter(row=>row.path==='/fixture/setup').length,1);
  setupState='online';await dialog.getByText('Worker connected',{exact:true}).waitFor({timeout:12000});await page.keyboard.press('Escape');
- await page.getByRole('tab',{name:'Workers',exact:true}).click();await page.getByRole('button',{name:'Revoke',exact:true}).first().click();await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(requests.filter(row=>row.action==='revoke-server').length,1);
+ await page.getByRole('tab',{name:'Workers',exact:true}).click();
+ await page.getByRole('button',{name:'Pause new jobs',exact:true}).first().click();
+ await page.getByRole('button',{name:'Resume',exact:true}).click();
+ assert.deepEqual(requests.filter(row=>row.action==='pause-server').map(row=>row.paused),[true,false]);
+ await page.getByRole('button',{name:'Stop now',exact:true}).click();
+ await page.getByRole('button',{name:'Keep running',exact:true}).click();
+ assert.equal(requests.filter(row=>row.action==='cancel').length,0);
+ await page.getByRole('button',{name:'Finish current job',exact:true}).click();
+ await page.getByText('Finishing current work',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Stop now',exact:true}).click();
+ await page.getByRole('button',{name:'Stop worker',exact:true}).click();
+ await page.getByRole('button',{name:'Stop requested',exact:true}).waitFor();
+ assert.deepEqual(requests.filter(row=>['drain','cancel'].includes(row.action)).map(row=>[row.action,row.account,row.run]),['drain','cancel'].map(action=>[action,account.id,inventory.runs[0].id]));
+ await page.getByRole('button',{name:'Revoke',exact:true}).first().click();await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(requests.filter(row=>row.action==='revoke-server').length,1);
  await page.getByRole('tab',{name:'Activity',exact:true}).click();
  for(const name of['Backend orchestrator','System workload','Media processing','Registration intake','Deletion cleanup','Processor workers'])assert.ok(await page.getByRole('heading',{name,exact:true}).isVisible(),name+' must remain visible inline');
  assert.ok(await page.getByRole('button',{name:'Recovery scan'}).isVisible());assert.ok(await page.getByRole('button',{name:'View logs'}).isVisible());
