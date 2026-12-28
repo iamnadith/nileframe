@@ -85,3 +85,4 @@ it('does not expose an operation to create groups', async () => {
   expect(result.status).toBe(404);
   expect(integrationGroups).not.toHaveBeenCalled();
 });
+jest.mock('@/integrations/deletions/deletions', () => ({}));

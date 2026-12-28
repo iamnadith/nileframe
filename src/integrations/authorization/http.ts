@@ -13,7 +13,7 @@ import { requestProjectConsent } from './consent';
 const identity=z.object({active:z.literal(true),installationId:z.uuid(),clientId:z.string().regex(/^nf_client_[a-f0-9]{32}$/),clientName:z.string().max(100),
   subject:z.string(),grantId:z.uuid(),localId:z.uuid(),scopes:z.array(z.string()),expiresAt:z.iso.datetime(),mfaRequired:z.boolean()});
 export type ProjectUser={id:string;clientId:string;installationId:string;dashboard:string;grantId:string;name:string};
-export async function projectUser(request:Request,scope:'media:upload'|'media:metadata'='media:upload'):Promise<ProjectUser>{
+export async function projectUser(request:Request,scope:'media:upload'|'media:metadata'|'media:delete'='media:upload'):Promise<ProjectUser>{
   const token=request.headers.get('authorization')?.match(/^Bearer (nf_at_[A-Za-z0-9_-]{43})$/)?.[1];
   if(!token)throw new UploadError(401,'invalid_token','A Nileframe project access token is required.');
   const config=await getAccessConfig();
@@ -24,7 +24,7 @@ export async function projectUser(request:Request,scope:'media:upload'|'media:me
   const parsed=response.ok?identity.safeParse(await response.json()):null;
   if(!parsed?.success||parsed.data.installationId!==config.installationId||!parsed.data.scopes.includes(scope)||Date.parse(parsed.data.expiresAt)<=Date.now())throw new UploadError(403,'access_revoked','The project connection is expired, revoked, or no longer grants access to this panel.');
   const account=await findUserById(parsed.data.localId);
-  if(!account||account.status!=='active'||!account.emailVerified||!hasCapability(account.role,'upload')||account.registrationApproval==='pending'||account.registrationApproval==='rejected')
+  if(!account||account.status!=='active'||!account.emailVerified||!hasCapability(account.role,scope==='media:delete'?'delete':'upload')||account.registrationApproval==='pending'||account.registrationApproval==='rejected')
     throw new UploadError(403,'access_revoked','The local panel account no longer has verified upload access.');
   const approval=await requestProjectConsent({dashboard:config.dashboard,installationId:config.installationId,
     clientId:parsed.data.clientId,clientName:parsed.data.clientName,owner:account.id,grantId:parsed.data.grantId,scopes:parsed.data.scopes,securityNonce:account.loginVerificationNonce??null});

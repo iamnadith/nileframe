@@ -7,6 +7,7 @@ import { UploadError } from '@/access/uploads/jobs';
 jest.mock('@/integrations/authorization/http', () => ({ projectUser: jest.fn() }));
 jest.mock('./bindings', () => ({ assetReceipt: jest.fn() }));
 jest.mock('@/integrations/groups/groups', () => ({}));
+jest.mock('@/integrations/deletions/deletions', () => ({}));
 jest.mock('@/integrations/tracking/events', () => ({}));
 jest.mock('@/integrations/metadata/metadata', () => ({ metadataLimits: {} }));
 jest.mock('@/platforms/postgres', () => ({}));

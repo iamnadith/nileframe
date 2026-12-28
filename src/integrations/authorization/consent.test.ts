@@ -191,3 +191,20 @@ it('rejects in-place scope mutation of an existing grant instead of changing an 
   await expect(projectUser(request(),'media:metadata')).rejects.toMatchObject({code:'access_revoked'});
   expect((await mockQuery('SELECT scopes FROM nileframe_project_approvals')).rows[0].scopes).toEqual(['media:upload']);
 });
+it('requires explicit superadmin consent for deletion and permits a demoted admin to revoke it',async()=>{
+  mockIdentity.scopes=['media:upload','media:delete'];
+  const id=await pending();
+  await expect(setProjectConsent(id,owner,true)).rejects.toMatchObject({code:'access_revoked'});
+  expect((await mockQuery('SELECT * FROM nileframe_project_consents')).rows).toHaveLength(0);
+  await mockQuery("UPDATE auth_users SET role='superadmin'");await setProjectConsent(id,owner,true);
+  await expect(projectUser(request(),'media:delete')).resolves.toMatchObject({id:owner,clientId});
+  await mockQuery("UPDATE auth_users SET role='admin'");
+  await expect(projectUser(request(),'media:delete')).rejects.toMatchObject({code:'access_revoked'});
+  await setProjectConsent(id,owner,false);
+  expect((await mockQuery('SELECT approved_at,revoked_at FROM nileframe_project_consents')).rows[0]).toMatchObject({approved_at:null,revoked_at:expect.anything()});
+});
+it('does not allow an ordinary local admin to request deletion consent through the delete route',async()=>{
+  mockIdentity.scopes=['media:delete'];
+  await expect(projectUser(request(),'media:delete')).rejects.toMatchObject({code:'access_revoked'});
+  expect((await mockQuery('SELECT * FROM nileframe_project_approvals')).rows).toHaveLength(0);
+});

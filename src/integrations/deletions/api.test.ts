@@ -1,0 +1,31 @@
+/** @jest-environment node */
+import { integrationRequest } from '@/integrations/api';
+import { projectUser, projectJson } from '@/integrations/authorization/http';
+import { boundMediaDeletion, deletionPermission } from './deletions';
+import { UploadError } from '@/access/uploads/jobs';
+jest.mock('@/integrations/authorization/http',()=>({projectUser:jest.fn(),projectJson:jest.fn()}));
+jest.mock('./deletions',()=>({boundMediaDeletion:jest.fn(),deletionPermission:jest.fn(),deletionRequest:{}}));
+jest.mock('@/integrations/uploads/bindings',()=>({}));
+jest.mock('@/integrations/groups/groups',()=>({}));
+jest.mock('@/integrations/tracking/events',()=>({}));
+jest.mock('@/integrations/metadata/metadata',()=>({metadataLimits:{}}));
+jest.mock('@/platforms/postgres',()=>({}));
+jest.mock('@/media/cache',()=>({}));
+jest.mock('@/processing/orchestrator',()=>({triggerProcessingOrchestrator:async()=>{}}));
+jest.mock('next/server',()=>({after:jest.fn()}));
+jest.mock('@/media/reference-code',()=>({referenceCodeActionError:()=>undefined}));
+jest.mock('@/access/uploads/jobs',()=>({UploadError:class extends Error{constructor(readonly status:number,readonly code:string,message:string){super(message);}}}));
+const id='741b7263-b4c7-4d48-9f6a-c6d5e4e8999a',requestId='841b7263-b4c7-4d48-9f6a-c6d5e4e8999a';
+const actor={id:'owner',clientId:'client',grantId:'grant',installationId:'panel',dashboard:'https://dashboard.test',name:'Flow'};
+const request=(method='POST',generation='3')=>new Request('https://panel.test/api/v1/integrations/uploads/'+id+'/deletion',{method,headers:{'x-nileframe-generation':generation}});
+beforeEach(()=>{jest.resetAllMocks();jest.mocked(projectUser).mockResolvedValue(actor);jest.mocked(projectJson).mockResolvedValue({requestId,expected:{}});});
+it('advertises deletion as an explicit newly consented capability',async()=>{const response=await integrationRequest(new Request('https://panel.test/capabilities'),['capabilities']);expect((await response.json()).boundMediaDeletion).toMatchObject({scope:'media:delete',completion:'verified-storage-and-media-cleanup'});expect(projectUser).not.toHaveBeenCalled();});
+it.each(['pending','completed','failed'] as const)('returns %s without implying acceptance is completion',async state=>{
+  jest.mocked(boundMediaDeletion).mockResolvedValue({state,requestId,errorCode:null} as Awaited<ReturnType<typeof boundMediaDeletion>>);
+  const req=request(),response=await integrationRequest(req,['uploads',id,'deletion']);
+  expect(projectUser).toHaveBeenCalledWith(req,'media:delete');expect(response.status).toBe(state==='pending'?202:200);expect(response.headers.get('cache-control')).toBe('no-store');expect((await response.json()).state).toBe(state);
+});
+it('supports a read-only permission probe',async()=>{jest.mocked(deletionPermission).mockResolvedValue({authorized:true,scope:'media:delete',uploadId:id,installationId:'panel',generation:3});const response=await integrationRequest(request('GET'),['uploads',id,'deletion']);expect(response.status).toBe(200);expect(deletionPermission).toHaveBeenCalledWith(actor,id,3);expect(boundMediaDeletion).not.toHaveBeenCalled();});
+it('reads a request receipt with fresh authorization and generation',async()=>{jest.mocked(boundMediaDeletion).mockResolvedValue({state:'completed'} as Awaited<ReturnType<typeof boundMediaDeletion>>);const response=await integrationRequest(request('GET'),['uploads',id,'deletion',requestId]);expect(response.status).toBe(200);expect(boundMediaDeletion).toHaveBeenCalledWith(actor,id,3,undefined,requestId);});
+it.each(['','0','abc'])('rejects invalid generation %s before dispatch',async generation=>{expect((await integrationRequest(request('POST',generation),['uploads',id,'deletion'])).status).toBe(400);expect(boundMediaDeletion).not.toHaveBeenCalled();});
+it.each([401,403,428])('does not inspect private receipt after denied authorization %s',async status=>{jest.mocked(projectUser).mockRejectedValue(new UploadError(status,'access_revoked','Denied'));expect((await integrationRequest(request(),['uploads',id,'deletion'])).status).toBe(status);expect(boundMediaDeletion).not.toHaveBeenCalled();});

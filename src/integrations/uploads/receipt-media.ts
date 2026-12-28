@@ -13,8 +13,8 @@ const identity = (url: string | null) => {
 const same = (a: ReturnType<typeof identity>, b: ReturnType<typeof identity>) =>
   Boolean(a && b && a.storage === b.storage && a.key === b.key);
 
-export async function receiptMediaState(mediaId: string, source: Source): Promise<'present' | 'deleted'> {
-  const { rows: [media] } = await query<{ url: string | null }>('SELECT url FROM media WHERE id=$1', [mediaId]);
+export async function receiptMediaState(mediaId: string, source: Source, execute: typeof query = query, lock = false): Promise<'present' | 'deleted'> {
+  const { rows: [media] } = await execute<{ url: string | null }>('SELECT url FROM media WHERE id=$1'+(lock?' FOR UPDATE':''), [mediaId]);
   if (!media) return 'deleted';
   const original = identity(source.object_url), current = identity(media.url);
   if (original && original.storage === source.storage && original.key === source.object_key &&
@@ -22,10 +22,10 @@ export async function receiptMediaState(mediaId: string, source: Source): Promis
     if (same(original, current)) return 'present';
     // Canonical MP4 conversion atomically swaps media.url and records both
     // endpoints. A stale map for a reused numeric ID must match neither by ID alone.
-    const { rows: [table] } = await query<{ available: boolean }>(
+    const { rows: [table] } = await execute<{ available: boolean }>(
       "SELECT to_regclass('public.registered_upload_file_map') IS NOT NULL AS available");
     if (table.available) {
-      const { rows: [mapping] } = await query<{ source_url: string | null; stored_url: string | null }>(
+      const { rows: [mapping] } = await execute<{ source_url: string | null; stored_url: string | null }>(
         'SELECT source_url,stored_url FROM registered_upload_file_map WHERE media_id=$1', [mediaId]);
       if (mapping && same(original, identity(mapping.source_url)) && same(current, identity(mapping.stored_url))) return 'present';
     }

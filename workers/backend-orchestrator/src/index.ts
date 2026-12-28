@@ -3,6 +3,7 @@ import { Client } from 'pg';
 import { installSupabaseTableSecuritySql } from './supabase-table-security.mjs';
 import { processorDeviceSchema } from './device-schema.mjs';
 import { installMediaIdentitySql, registrationDestinationSchema } from './media-identity.mjs';
+import { integrationDeletionsSql } from './integration-deletions.mjs';
 
 type ScheduledController = {
   cron: string
@@ -1891,7 +1892,7 @@ type MediaDeletionQueueRow = {
 };
 
 let mediaDeletionQueueTableReady: Promise<void> | undefined;
-const ensureMediaDeletionQueueTable = async (env: Env) => {
+export const ensureMediaDeletionQueueTable = async (env: Env) => {
   if (env.REGISTRATION_SCHEDULED === '1' && env.ORCHESTRATOR_EXECUTOR !== 'panel') return;
   if (!mediaDeletionQueueTableReady) {
     const sql = sqlForEnv(env);
@@ -1908,7 +1909,7 @@ const ensureMediaDeletionQueueTable = async (env: Env) => {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       )
-    `.then(() => undefined);
+    `.then(async () => {await sql([integrationDeletionsSql] as unknown as TemplateStringsArray);});
   }
   try {
     await mediaDeletionQueueTableReady;
@@ -2104,16 +2105,26 @@ const cleanupDeletedMediaRecords = async (
     await sql`DELETE FROM worker_registration_status WHERE media_id=${mediaId}`;
   }
   await sql`DELETE FROM registered_upload_file_map WHERE media_id=${mediaId}`;
-  await sql`DELETE FROM media WHERE id=${mediaId}`;
+  // This statement is reached only after storage deletion and verification.
+  // Keep removal and durable success atomic across both pg and Neon adapters.
+  await sql`
+    WITH removed AS (DELETE FROM media WHERE id=${mediaId} RETURNING id)
+    UPDATE nileframe_project_deletions SET state='completed',error_code=NULL,updated_at=now()
+    WHERE media_id=${mediaId} AND state='pending'
+  `;
 };
 
-const processMediaDeletion = async (
+export const processMediaDeletion = async (
   env: Env,
   deletion: MediaDeletionQueueRow,
 ) => {
   const mediaId = deletion.media_id;
   try {
-    const urls = stringArray(deletion.urls);
+    // Include aliases committed before enqueue acquired the media row lock.
+    // Subsequent URL changes are fenced while this queue row exists.
+    const sql = sqlForEnv(env);
+    const current = await sql`SELECT url,poster_url,preview_url FROM media WHERE id=${mediaId}` as unknown as Array<{url:string;poster_url:string|null;preview_url:string|null}>;
+    const urls = Array.from(new Set([...stringArray(deletion.urls),...current.flatMap(row=>[row.url,row.poster_url,row.preview_url]).filter((url):url is string=>Boolean(url))]));
     const explicitKeys = urls
       .map(url => keyFromStorageUrl(env, url))
       .filter(Boolean);
@@ -2194,6 +2205,9 @@ const processMediaDeletion = async (
         .filter(key => deletionKeyMatchesPrefix(key, prefix))
         .forEach(key => remaining.add(key));
     }
+    await Promise.all(explicitKeys.map(async key => {
+      if(await storageObjectExists(env,key,DELETION_STORAGE_TIMEOUT_MS))remaining.add(key);
+    }));
     if (remaining.size > 0) {
       throw new Error(
         `Storage cleanup incomplete: ${remaining.size} related object(s) remain`,
@@ -2201,7 +2215,6 @@ const processMediaDeletion = async (
     }
 
     await cleanupDeletedMediaRecords(env, mediaId, urls);
-    const sql = sqlForEnv(env);
     await sql`DELETE FROM media_deletion_queue WHERE media_id=${mediaId}`;
     await revalidateMediaPanel(env, mediaId).catch(error => {
       console.warn('Media panel cache refresh failed after deletion', {
@@ -2225,6 +2238,10 @@ const processMediaDeletion = async (
       UPDATE media_deletion_queue
       SET status='failed', error_message=${message}, updated_at=now()
       WHERE media_id=${mediaId}
+    `;
+    await sql`
+      UPDATE nileframe_project_deletions SET state='failed',error_code='native_deletion_failed',updated_at=now()
+      WHERE media_id=${mediaId} AND state='pending'
     `;
     await logBackendActivity(env, {
       category: 'orchestrator',
@@ -6327,10 +6344,12 @@ const proxyVideoStreamMultipartUpload = async (
   if (action !== 'start' && action !== 'part' && action !== 'complete' && action !== 'abort') {
     return json(400, { error: 'Invalid multipart action' });
   }
+  await ensureMediaDeletionQueueTable(env);
   const sql = sqlForEnv(env);
   const [media] = await sql`
     SELECT id, url, extension FROM media
     WHERE id=${photoId} AND media_type='video' AND transcode_status='processing'
+      AND NOT EXISTS(SELECT 1 FROM media_deletion_queue WHERE media_id=${photoId})
   ` as unknown as CanonicalMediaRow[];
   if (!media || !isAllowedProcessorUploadKey(key, keyFromStorageUrl(env, media.url), media.extension)) {
     return json(400, { error: 'Invalid processor upload key' });
@@ -6367,8 +6386,10 @@ const uploadProcessorObject = async (env: Env, formData: FormData) => {
   if (!photoId || !(file instanceof File) || !isAllowedHlsDerivativeKey(key)) {
     return json(400, { error: 'photoId, HLS key, and file are required' });
   }
+  await ensureMediaDeletionQueueTable(env);
   const sql = sqlForEnv(env);
-  const rows = await sql`SELECT url FROM media WHERE id=${photoId} LIMIT 1` as unknown as Array<{ url: string }>;
+  const rows = await sql`SELECT url FROM media WHERE id=${photoId}
+    AND NOT EXISTS(SELECT 1 FROM media_deletion_queue WHERE media_id=${photoId}) LIMIT 1` as unknown as Array<{ url: string }>;
   const base = rows[0]?.url ? getFileParts(rows[0].url).fileNameBase : '';
   if (!base || !key.startsWith(`${base}-hls`)) {
     return json(400, { error: 'HLS key does not match the media source' });

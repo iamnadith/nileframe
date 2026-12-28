@@ -33,8 +33,8 @@ export const ensureMediaDeletionQueueTable = () => {
   });
 };
 
-const getRegisteredUrls = async (mediaId: string) => {
-  const { rows: tableRows } = await query<{
+const getRegisteredUrls = async (mediaId: string, execute: typeof query) => {
+  const { rows: tableRows } = await execute<{
     file_map: string | null
     registration_status: string | null
   }>(`
@@ -44,7 +44,7 @@ const getRegisteredUrls = async (mediaId: string) => {
   `);
   const urls: string[] = [];
   if (tableRows[0]?.file_map) {
-    const { rows } = await query<{
+    const { rows } = await execute<{
       stored_url: string | null
       source_url: string | null
     }>(`
@@ -56,7 +56,7 @@ const getRegisteredUrls = async (mediaId: string) => {
       .filter((value): value is string => Boolean(value)));
   }
   if (tableRows[0]?.registration_status) {
-    const { rows } = await query<{
+    const { rows } = await execute<{
       url: string | null
       source_url: string | null
     }>(`
@@ -76,31 +76,31 @@ export const enqueueMediaDeletion = async ({
   url,
   posterUrl,
   previewUrl,
-}: Pick<Media, 'id' | 'title' | 'url' | 'posterUrl' | 'previewUrl'>) => {
+}: Pick<Media, 'id' | 'title' | 'url' | 'posterUrl' | 'previewUrl'>, execute: typeof query = query, preserveExisting = false) => {
   await ensureMediaDeletionQueueTable();
 
   const queuedUrls = Array.from(new Set([
     url,
     posterUrl,
     previewUrl,
-    ...await getRegisteredUrls(id),
+    ...await getRegisteredUrls(id,execute),
   ].filter((value): value is string => Boolean(value))));
   const queuedPrefixes = Array.from(new Set(queuedUrls
     .map(value => getFileNamePartsFromStorageUrl(value).fileNameBase)
     .filter(Boolean)));
 
-  await query(`
+  await execute(`
     INSERT INTO media_deletion_queue (
       media_id, title, urls, prefixes, status, error_message, claimed_at
     ) VALUES ($1, $2, $3::jsonb, $4::jsonb, 'pending', NULL, NULL)
-    ON CONFLICT (media_id) DO UPDATE SET
+    ON CONFLICT (media_id) ${preserveExisting?'DO NOTHING':`DO UPDATE SET
       title=EXCLUDED.title,
       urls=EXCLUDED.urls,
       prefixes=EXCLUDED.prefixes,
       status='pending',
       error_message=NULL,
       claimed_at=NULL,
-      updated_at=now()
+      updated_at=now()`}
   `, [
     id,
     title || id,

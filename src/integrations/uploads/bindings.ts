@@ -41,7 +41,7 @@ export async function projectBinding(user:ProjectUser,uploadId:string,generation
   if(generation!==undefined&&generation!==binding.generation)throw new UploadError(409,'stale_worker','The asset belongs to a newer worker claim.');
   return binding;
 }
-export function bindingGuard(user:ProjectUser,uploadId:string,generation:number):UploadMutationGuard{return async client=>{
+export function bindingGuard(user:ProjectUser,uploadId:string,generation:number,scope:'media:upload'|'media:delete'='media:upload'):UploadMutationGuard{return async client=>{
   const {rows:[binding]}=await client.query<Binding>('SELECT * FROM nileframe_project_assets WHERE client_id=$1 AND upload_id=$2 AND owner=$3 AND installation_id=$4 FOR UPDATE',[user.clientId,uploadId,user.id,user.installationId]);
   if(!binding||binding.generation!==generation)throw new UploadError(409,'stale_worker','A newer worker owns this asset.');
   const allowed=await client.query(`SELECT u.id FROM auth_users u JOIN nileframe_project_approvals a ON a.owner=u.id
@@ -52,7 +52,8 @@ export function bindingGuard(user:ProjectUser,uploadId:string,generation:number)
       AND a.dashboard_origin=$4 AND a.installation_id=$5 AND a.revoked_at IS NULL
       AND c.approved_at IS NOT NULL AND c.revoked_at IS NULL AND a.scopes <@ c.scopes
       AND coalesce(u.registration_approval,'approved') NOT IN ('pending','rejected')
-      AND EXISTS(SELECT 1 FROM nileframe_connector_settings WHERE id AND sync_enabled) FOR SHARE OF u,a,c`,[user.id,user.clientId,user.grantId,user.dashboard,user.installationId]);
+      AND ($6::text<>'media:delete' OR (u.role='superadmin' AND 'media:delete'=ANY(a.scopes) AND 'media:delete'=ANY(c.scopes)))
+      AND EXISTS(SELECT 1 FROM nileframe_connector_settings WHERE id AND sync_enabled) FOR SHARE OF u,a,c`,[user.id,user.clientId,user.grantId,user.dashboard,user.installationId,scope]);
   if(!allowed.rowCount)throw new UploadError(403,'access_revoked','The local project authorization changed.');
 };}
 export async function assetReceipt(user:ProjectUser,id:string){

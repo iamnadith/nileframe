@@ -10,16 +10,18 @@ import { assetInput, assetReceipt, bindingGuard, createAsset, projectBinding } f
 import { projectJson, projectUser } from '@/integrations/authorization/http';
 import { metadataSync, syncAssetMetadata, metadataLimits } from '@/integrations/metadata/metadata';
 import { integrationGroups } from '@/integrations/groups/groups';
+import { boundMediaDeletion, deletionPermission, deletionRequest } from '@/integrations/deletions/deletions';
 const response=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 export async function integrationRequest(request:Request,path:string[]){
   try{
     const method=request.method,route=path.join('/');
     if(route==='capabilities'&&method==='GET')return response({version:1,authorization:'Nileframe OAuth Bearer',installationHeader:'X-Nileframe-Installation',
-      endpoints:{session:'/api/v1/integrations/session',uploads:'/api/v1/integrations/uploads',groups:'/api/v1/integrations/groups'},registrationOwner:'media-panel',processingOwner:'media-panel',
+      endpoints:{session:'/api/v1/integrations/session',uploads:'/api/v1/integrations/uploads',groups:'/api/v1/integrations/groups',deletion:'/api/v1/integrations/uploads/:id/deletion'},registrationOwner:'media-panel',processingOwner:'media-panel',
+      boundMediaDeletion:{version:1,scope:'media:delete',requestId:'uuid',states:['pending','completed','failed'],completion:'verified-storage-and-media-cleanup'},
       assetReceipt:{mediaState:['present','deleted',null]},
       metadataFields:['title','referenceCode','caption','semanticDescription','tags','categories','studio','performers','contentType','hidden','excludeFromFeeds','customGroups'],metadataSync:'three-way',localApproval:true,
       customGroups:{catalogRevisionField:'groupCatalogRevision',assignments:'existing-video-compatible-custom-groups',conflictKeyPrefix:'customGroups.'},metadataLimits});
-    const scope=path.at(-1)==='metadata'||route==='groups'?'media:metadata':'media:upload',user=await projectUser(request,scope);
+    const scope=path[2]==='deletion'?'media:delete':path.at(-1)==='metadata'||route==='groups'?'media:metadata':'media:upload',user=await projectUser(request,scope);
     if(route==='groups'&&method==='GET')return response(await integrationGroups());
     if(route==='session'&&method==='GET')return response({authorized:true,installationId:user.installationId,clientId:user.clientId});
     if(route==='uploads'&&method==='POST')return response(await createAsset(user,await projectJson(request,assetInput)),201);
@@ -28,6 +30,13 @@ export async function integrationRequest(request:Request,path:string[]){
     if(path.length===2&&method==='GET')return response(await assetReceipt(user,id));
     const generation=z.coerce.number().int().positive().safeParse(request.headers.get('x-nileframe-generation'));
     if(!generation.success)throw new UploadError(400,'invalid_generation','A positive worker generation is required.');
+    if(path[2]==='deletion'&&path.length===3&&method==='GET')return response(await deletionPermission(user,id,generation.data));
+    if(path[2]==='deletion'&&((path.length===3&&method==='POST')||(path.length===4&&method==='GET'))){
+      if(path.length===4&&!z.uuid().safeParse(path[3]).success)throw new UploadError(400,'invalid_request','A UUID deletion request ID is required.');
+      const result=await boundMediaDeletion(user,id,generation.data,method==='POST'?await projectJson(request,deletionRequest):undefined,path[3]);
+      if(result.state==='pending'&&method==='POST')after(()=>triggerProcessingOrchestrator().catch(()=>{console.warn('Project media deletion remains queued.');}));
+      return response(result,result.state==='pending'?202:200);
+    }
     const binding=await projectBinding(user,id,generation.data);
     const guard=bindingGuard(user,id,generation.data);
     if(path.length===2&&method==='DELETE'){await cancelJob(user.id,id,guard);await projectEvent(user,binding.asset_id,'cancelled',{},'cancelled');return response({ok:true});}

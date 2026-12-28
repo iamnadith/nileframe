@@ -85,7 +85,8 @@ export async function setProjectConsent(requestId:string,ownerId:string,approve:
     // A fresh local permission check remains inside the same transaction that
     // changes consent; a concurrent disable/demotion cannot grant authority.
     const account=await client.query(`SELECT id FROM auth_users WHERE id=$1 AND status='active' AND email_verified
-      AND role IN ('admin','superadmin') AND coalesce(registration_approval,'approved') NOT IN ('pending','rejected') FOR SHARE`,[ownerId]);
+      AND role IN ('admin','superadmin') AND (NOT $2::boolean OR role='superadmin')
+      AND coalesce(registration_approval,'approved') NOT IN ('pending','rejected') FOR SHARE`,[ownerId,approve&&request.scopes.includes('media:delete')]);
     if(!account.rowCount)throw new UploadError(403,'access_revoked','The local panel account no longer has verified upload access.');
     await client.query(`INSERT INTO nileframe_project_consents(dashboard_origin,installation_id,client_id,owner,scopes,approved_at,revoked_at)
       VALUES($1,$2,$3,$4,$5,CASE WHEN $6 THEN now() ELSE NULL END,CASE WHEN $6 THEN NULL ELSE now() END)
