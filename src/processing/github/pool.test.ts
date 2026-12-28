@@ -185,6 +185,15 @@ it('revoking the owning administrator pauses dispatch and drains existing reserv
 });
 
 jest.mock('./configuration', () => ({ githubOAuthSettings: async () => ({ clientId: 'fixture-client', clientSecret: 'fixture-secret', webhookSecret: '', cronSecret: '', panelUrl: 'https://panel.example.test' }) }));
+it('retries unsuccessful idle activation even when the processing queue is unavailable', async () => {
+  mockDemand = 0;
+  mockActionsReady.mockRejectedValueOnce(new Error('Indexing fork'));
+  await reconcileManagedWorkers();
+  mockQueueUnavailable = true;
+  await expect(reconcileManagedWorkers()).rejects.toThrow('live processing queue');
+  expect(mockActionsReady).toHaveBeenCalledTimes(2);
+  expect(mockDispatches).toHaveLength(0);
+});
 it('activates an idle enabled fork without dispatching or polling Actions each tick', async () => {
   mockDemand = 0;
   await reconcileManagedWorkers();

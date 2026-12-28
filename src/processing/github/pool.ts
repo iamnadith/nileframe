@@ -157,22 +157,26 @@ export async function reconcileAccount(account: Account, dispatchAllowed = true)
     }
     await query('UPDATE nileframe_github_accounts SET external_active=$2 WHERE id=$1 AND lease_token=$3', [account.id, external, lease]);
     let sourceSha: string | undefined;
-    if (account.enabled && setupComplete && dispatchAllowed) {
-      demand = await readManagedDemand();
+    if (account.enabled && setupComplete) {
+      if (dispatchAllowed) demand = await readManagedDemand();
       // An existing fork can be ready in our database but disabled on GitHub.
-      // Check idle repositories independently of file demand. Reserve the check
-      // before I/O so a policy denial cannot cause a tight retry loop.
+      // The account lease serializes checks. Only cache success, so failed
+      // fork activation retries on the next scheduled reconciliation.
       if (!demand && provision?.provision_state === 'ready') {
         for (const repo of repos.filter(repo => repo.enabled && repo.ready_sha)) {
-          const due = await query(`UPDATE nileframe_github_repositories r SET actions_checked_at=now()
+          const due = await query(`SELECT id FROM nileframe_github_repositories r
             WHERE id=$1 AND account_id=$2 AND enabled AND ready_sha=$3
             AND (actions_checked_at IS NULL OR actions_checked_at<now()-interval '1 hour')
             AND EXISTS (SELECT 1 FROM nileframe_github_accounts a WHERE a.id=r.account_id AND a.enabled
-              AND a.lease_token=$4 AND a.lease_until>now()) RETURNING id`, [repo.id, account.id, repo.ready_sha, lease]);
+              AND a.lease_token=$4 AND a.lease_until>now())`, [repo.id, account.id, repo.ready_sha, lease]);
           if (!due.rowCount) continue;
           const head = await github<any>(token, `${repoPath(repo.full_name)}/git/ref/heads/${encodeURIComponent(repo.branch)}`);
           if (head.object.sha !== repo.ready_sha) await synchronizeRepository(account, repo);
-          else await ensureProcessorActions(token, account.id, repo.id, repo.full_name);
+          else {
+            await ensureProcessorActions(token, account.id, repo.id, repo.full_name);
+            await query(`UPDATE nileframe_github_repositories SET actions_checked_at=now()
+              WHERE id=$1 AND account_id=$2 AND enabled AND ready_sha=$3`, [repo.id, account.id, repo.ready_sha]);
+          }
         }
       }
       if (demand > 0 && repos.some(repo => repo.enabled)) {

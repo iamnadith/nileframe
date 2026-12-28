@@ -24,6 +24,26 @@ beforeEach(() => {
   });
 });
 afterAll(() => { global.fetch = originalFetch; });
+it.each([0, 1])('handles an inherited enabled policy with %i indexed workflows', async count => {
+  const api = global.fetch;
+  let missing = true;
+  global.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/repositories/11') return Response.json({ id: 11, owner: { id: 22 },
+      fork: true, parent: { id: 1331389790 }, full_name: 'fixture/processor' });
+    if (path.endsWith('/actions/workflows')) return Response.json({ total_count: count });
+    if (path.includes('/contents/')) return Response.json({ type: 'file', path: '.github/workflows/' + WORKFLOW });
+    if (missing && path.endsWith('/' + WORKFLOW)) {
+      missing = false;
+      return new Response(null, { status: 404 });
+    }
+    return api(input, init);
+  };
+  await check();
+  const writes = requests.filter(request => request.method === 'PUT');
+  expect(writes).toHaveLength(count === 0 ? 1 : 0);
+  if (!count) expect(writes[0].body).toEqual({ enabled: true, allowed_actions: 'selected', sha_pinning_required: true });
+});
 const check = () => ensureProcessorActions('fixture-token', '22', '11', 'fixture/processor');
 it('leaves active repositories and workflows unchanged', async () => {
   await check(); expect(requests.every(row => row.method === 'GET')).toBe(true);

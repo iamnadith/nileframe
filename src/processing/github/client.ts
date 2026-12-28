@@ -71,18 +71,20 @@ export const repoPath = (name: string) => {
 export async function ensureProcessorActions(token: string, owner: string, id: string, name: string) {
   if (!/^\d{1,32}$/.test(id)) throw new Error('Invalid processor repository identity.');
   const target = await github<Repository>(token, `/repositories/${id}`);
-  if (String(target.owner.id) !== owner || target.full_name !== name) throw new Error('Repository ownership or name changed. Synchronize it before processing.');
+  if (String(target.id) !== id || String(target.owner.id) !== owner || target.full_name !== name) throw new Error('Repository ownership or name changed. Synchronize it before processing.');
   const base = repoPath(target.full_name);
   const permissions = await github<{ enabled: boolean; allowed_actions?: string; sha_pinning_required?: boolean }>(token, `${base}/actions/permissions`);
   if (typeof permissions.enabled !== 'boolean') throw new Error('GitHub Actions permissions could not be verified.');
-  if (!permissions.enabled) {
+  async function enableRepository() {
     if (permissions.allowed_actions && !['all', 'local_only', 'selected'].includes(permissions.allowed_actions)) throw new Error('Unsupported GitHub Actions policy.');
     await github(token, `${base}/actions/permissions`, { method: 'PUT', body: JSON.stringify({ enabled: true,
       ...(permissions.allowed_actions && { allowed_actions: permissions.allowed_actions }),
       ...(typeof permissions.sha_pinning_required === 'boolean' && { sha_pinning_required: permissions.sha_pinning_required }) }) });
     if (!(await github<{ enabled: boolean }>(token, `${base}/actions/permissions`)).enabled) throw new Error('GitHub policy prevents enabling Actions.');
   }
+  if (!permissions.enabled) await enableRepository();
   const workflow = `${base}/actions/workflows/${WORKFLOW}`;
+  let reasserted = false;
   // Newly enabled forks can expose the YAML before the Actions index.
   // Retry only the read, never a dispatch or a denied permission change.
   async function readWorkflow() {
@@ -90,6 +92,19 @@ export async function ensureProcessorActions(token: string, owner: string, id: s
       try { return await github<{ state: string }>(token, workflow); }
       catch (error) {
         if (!(error instanceof GithubRequestError) || error.status !== 404) throw error;
+        // The inherited policy can report enabled=true before a new fork
+        // has opted into running workflows. Verify the managed YAML exists
+        // and the Actions index is empty before reasserting the same policy.
+        if (attempt === 0 && !reasserted && permissions.enabled && target.fork && isRelatedRepository(target, owner)) {
+          const index = await github<{ total_count: number }>(token, `${base}/actions/workflows?per_page=1`);
+          if (index.total_count === 0) {
+            const path = `.github/workflows/${WORKFLOW}`;
+            const file = await github<{ type: string; path: string }>(token, `${base}/contents/${path}`);
+            if (file.type !== 'file' || file.path !== path) throw new Error('Synchronize the managed processor workflow before enabling Actions.');
+            await enableRepository();
+            reasserted = true;
+          }
+        }
         if (attempt === 3) throw new GithubRequestError(404,
           'GitHub has not indexed the managed processor workflow. Nileframe will retry automatically.');
         await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
