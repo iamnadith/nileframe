@@ -35,6 +35,12 @@ try {
   const rejected = (text, values) => assert.rejects(q(text, values), error => error.code === '23514');
   await q(`CREATE TABLE media(id varchar(12) PRIMARY KEY,url text NOT NULL UNIQUE,media_type text);
     INSERT INTO media VALUES('000000000001','https://fixture/legacy-photo','photo'),('old-A','https://fixture/legacy-video','video');
+    CREATE SCHEMA media_panel_identity;
+    CREATE SEQUENCE media_panel_identity.generated AS bigint MINVALUE 1 MAXVALUE 999999999999 START 1 INCREMENT 1 CACHE 1 NO CYCLE;
+    SELECT setval('media_panel_identity.generated',3,true);
+    CREATE FUNCTION media_panel_identity.assign_media_id() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+    CREATE TRIGGER media_identity_v1 BEFORE INSERT OR UPDATE OF id ON media
+      FOR EACH ROW EXECUTE FUNCTION media_panel_identity.assign_media_id();
     CREATE TABLE nileframe_desktop_uploads(media_id text);
     INSERT INTO nileframe_desktop_uploads VALUES('000000000002'),('old-gone');
     CREATE TABLE media_deletion_queue(media_id text);
@@ -44,51 +50,57 @@ try {
   await Promise.all([q(installMediaIdentitySql), q(installMediaIdentitySql)]);
   assert.equal((await q('SELECT count(*)::int AS n FROM media_panel_identity.numeric_ids')).rows[0].n, 4);
   assert.equal((await q('SELECT count(*)::int AS n FROM media_panel_identity.legacy_ids')).rows[0].n, 2);
+  assert.equal((await q('SELECT legacy_high_water FROM media_panel_identity.allocator_state WHERE singleton')).rows[0].legacy_high_water, '3');
   await q(registrationDestinationSchema);
   assert.equal((await q('SELECT media_id FROM worker_registration_status')).rows[0].media_id, null);
   for (const id of ['000000000002','000000000003','old-gone','400000000001']) await rejected('INSERT INTO media VALUES($1,$2)', [id, 'https://fixture/deleted-' + id]);
   const insert = async (url, type = 'video') => (await q('INSERT INTO media(url,media_type) VALUES($1,$2) RETURNING id', [url, type])).rows[0].id;
-  const a = await insert('https://fixture/new'); assert.equal(a, '000000000004');
+  const a = await insert('https://fixture/new'); assert.match(a, /^\d{12}$/); assert.ok(BigInt(a) > 3n);
+  assert.notEqual(a, '000000000004', 'New IDs must not expose the allocator sequence');
+  const randomized = [];
+  for (let i=0;i<32;i++) randomized.push(await insert('https://fixture/randomized-' + i));
+  assert.equal(new Set(randomized).size, 32);
+  assert.ok(randomized.some((id,index) => index > 0 && BigInt(id) < BigInt(randomized[index - 1])),
+    'Sequential allocations should have randomized numeric order');
   await q('DELETE FROM media WHERE id=$1', [a]);
   const b = await insert('https://fixture/new', 'photo'); assert.notEqual(a, b);
   await rejected('INSERT INTO media VALUES($1,$2)', [a, 'https://fixture/new-source']);
   await rejected('UPDATE media SET id=$1 WHERE id=$2', ['999999999999', b]);
   await q('INSERT INTO media(id,url) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET url=EXCLUDED.url', [b, 'https://fixture/new']);
   await rejected('INSERT INTO media(id,url) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET url=EXCLUDED.url', [b, 'https://fixture/substituted']);
+  const reservationsBeforeRetry = (await q('SELECT count(*)::int AS count FROM media_panel_identity.numeric_ids')).rows[0].count;
   const same = await q("INSERT INTO media(url) VALUES('https://fixture/new') ON CONFLICT(url) DO UPDATE SET url=EXCLUDED.url RETURNING id");
   assert.equal(same.rows[0].id, b);
+  assert.equal((await q('SELECT count(*)::int AS count FROM media_panel_identity.numeric_ids')).rows[0].count, reservationsBeforeRetry,
+    'An idempotent live URL retry does not reserve an unnecessary new ID');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const rolled = (await client.query("INSERT INTO media(url) VALUES('https://fixture/rollback') RETURNING id")).rows[0].id;
     await client.query('ROLLBACK');
-    await assert.rejects(client.query('INSERT INTO media(id,url) VALUES($1,$2)', [rolled, 'https://fixture/rollback']), error => error.code === '23514');
-    await client.query('BEGIN');
-    const allocated = (await client.query("SELECT nextval('media_panel_identity.generated')::text AS id")).rows[0].id.padStart(12, '0');
-    await client.query('ROLLBACK');
-    await assert.rejects(client.query('INSERT INTO media(id,url) VALUES($1,$2)', [allocated, 'https://fixture/ticket-rollback']), error => error.code === '23514');
-    const unused = (await client.query("SELECT nextval('media_panel_identity.generated')::text AS id")).rows[0].id.padStart(12, '0');
-    await assert.rejects(client.query('INSERT INTO media(id,url) VALUES($1,$2)', [unused, 'https://fixture/ticket-committed']), error => error.code === '23514');
+    assert.equal((await client.query('SELECT FROM media_panel_identity.numeric_ids WHERE id=$1::bigint',[rolled])).rowCount, 0,
+      'A rolled-back row and its identity reservation are both invisible');
     await client.query('BEGIN');
     const transient = (await client.query("INSERT INTO media(url) VALUES('https://fixture/transient') RETURNING id")).rows[0].id;
     await client.query('DELETE FROM media WHERE id=$1', [transient]);
     await assert.rejects(client.query('INSERT INTO media(id,url) VALUES($1,$2)', [transient, 'https://fixture/transient']), error => error.code === '23514');
     await client.query('ROLLBACK');
   } finally { client.release(); }
-  const future = Number((await q('SELECT last_value FROM media_panel_identity.generated')).rows[0].last_value) + 2;
-  const explicit = String(future).padStart(12, '0');
+  const explicit = (await q(`SELECT lpad(candidate::text,12,'0') AS id FROM generate_series(999999999000::bigint,999999999999::bigint) candidate
+    WHERE candidate>(SELECT legacy_high_water FROM media_panel_identity.allocator_state WHERE singleton)
+      AND NOT EXISTS(SELECT FROM media_panel_identity.numeric_ids WHERE id=candidate) LIMIT 1`)).rows[0].id;
+  assert.ok(explicit, 'A future unreserved pseudorandom ID should be available');
   await q('INSERT INTO media(id,url) VALUES($1,$2)', [explicit, 'https://fixture/import']);
   const concurrent = await Promise.all(Array.from({ length: 60 }, (_, i) => insert('https://fixture/concurrent-' + i)));
   assert.equal(new Set(concurrent).size, 60); assert.ok(!concurrent.includes(explicit));
   for (let race=0;race<12;race++) {
-    const candidate = String(BigInt((await q('SELECT last_value FROM media_panel_identity.generated')).rows[0].last_value) + 1n).padStart(12,'0');
     const outcomes=await Promise.allSettled([
-      q('INSERT INTO media(id,url) VALUES($1,$2) RETURNING id',[candidate,'https://fixture/racing-import-'+race]),
+      q('INSERT INTO media(id,url) VALUES($1,$2) RETURNING id',[String(999999999900-race),'https://fixture/racing-import-'+race]),
       insert('https://fixture/racing-generated-'+race),
     ]);
     assert.equal(outcomes[1].status,'fulfilled');
-    if(outcomes[0].status==='fulfilled') assert.notEqual(outcomes[0].value.rows[0].id,outcomes[1].value);
-    else assert.equal(outcomes[0].reason.code,'23514');
+    assert.equal(outcomes[0].status,'fulfilled');
+    assert.notEqual(outcomes[0].value.rows[0].id,outcomes[1].value);
   }
   const deleting=await pool.connect();
   try {
@@ -109,8 +121,10 @@ try {
   const size = async () => (await q(`SELECT sum(pg_total_relation_size(oid))::bigint::text AS bytes
     FROM pg_class WHERE relnamespace='media_panel_identity'::regnamespace AND relkind IN ('r','S')`)).rows[0].bytes;
   const before = await size();
-  await q("SELECT max(nextval('media_panel_identity.generated')) FROM generate_series(1,1000000)");
-  const after = await size(); assert.equal(after, before, 'Generated reservations must not grow by one row per issued ID');
+  await q(`INSERT INTO media(url,media_type) SELECT 'https://fixture/storage-probe-' || n,'photo'
+    FROM generate_series(1,100000) AS n`);
+  const after = await size();
+  assert.ok(BigInt(after)-BigInt(before) < 10_000_000n, '100,000 random ID reservations should stay below 10 MB');
   await q('TRUNCATE media');
   await rejected('INSERT INTO media(id,url) VALUES($1,$2)', [b, 'https://fixture/new']);
   await rejected("INSERT INTO media(id,url) VALUES('old-A','https://fixture/legacy-video')");
@@ -124,11 +138,13 @@ try {
     await writer.query('SET ROLE identity_fixture_writer');
     const record = await writer.query("INSERT INTO media(url) VALUES('https://fixture/limited-role') RETURNING id");
     assert.match(record.rows[0].id, /^\d{12}$/);
-    await assert.rejects(writer.query("SELECT setval('media_panel_identity.generated',1)"), error => error.code === '42501');
+  await assert.rejects(writer.query('DELETE FROM media_panel_identity.allocator_state'), error => error.code === '42501');
     await assert.rejects(writer.query('DELETE FROM media_panel_identity.numeric_ids'), error => error.code === '42501');
     await writer.query('RESET ROLE');
   } finally { writer.release(); }
   await q(installMediaIdentitySql);
+  assert.equal((await q("SELECT count(*)::int AS count FROM pg_trigger WHERE tgrelid='public.media'::regclass AND tgname='media_identity_v2' AND tgenabled='O'")).rows[0].count, 1);
+  assert.equal((await q("SELECT count(*)::int AS count FROM pg_trigger WHERE tgrelid='public.media'::regclass AND tgname='media_identity_v1'")).rows[0].count, 0);
   const sparseBefore = (await q("SELECT pg_total_relation_size('media_panel_identity.numeric_ids')::text AS bytes")).rows[0].bytes;
   await q('INSERT INTO media_panel_identity.numeric_ids SELECT 900000000000+i FROM generate_series(1,100000) AS i');
   const sparseAfter = (await q("SELECT pg_total_relation_size('media_panel_identity.numeric_ids')::text AS bytes")).rows[0].bytes;
@@ -141,10 +157,10 @@ try {
   const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
   output = output.replaceAll(password, '[redacted]'); await writeFile(join(folder, 'worker.log'), output);
   console.log(output); assert.equal(code, 0, 'Worker integration audit failed');
-  await writeFile(join(folder, 'result.json'), JSON.stringify({ generatedRangeProbe: 1000000,
+  await writeFile(join(folder, 'result.json'), JSON.stringify({ generatedRegistryProbe: 100000,
     registryBytesBefore: before, registryBytesAfter: after, sparse100kBytesBefore: sparseBefore,
     sparse100kBytesAfter: sparseAfter, concurrency: 60, passed: true }, null, 2));
-  console.log(JSON.stringify({ passed: true, generatedRangeProbe: 1000000, registryBytesBefore: before, registryBytesAfter: after, artifact: folder }));
+  console.log(JSON.stringify({ passed: true, generatedRegistryProbe: 100000, registryBytesBefore: before, registryBytesAfter: after, artifact: folder }));
   if (process.argv.includes('--build')) {
     const root=resolve(import.meta.dirname,'..'), snapshot=join(folder,'project');
     await mkdir(snapshot);

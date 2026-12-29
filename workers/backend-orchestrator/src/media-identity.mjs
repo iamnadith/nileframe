@@ -1,31 +1,41 @@
-// Shared by the website and standalone orchestrator. Generated identities are
-// represented by a never-rewound sequence range, not one tombstone per upload.
-// Only pre-existing/imported identities need sparse permanent reservations.
+// Shared by the website and standalone orchestrator. Each committed generated
+// ID gets a permanent numeric reservation, independent of its media row.
 export const installMediaIdentitySql = `
 DO $install_identity$
 DECLARE
   source record;
+  prior_generated_high_water bigint := 0;
 BEGIN
   IF to_regclass('public.media') IS NULL THEN RETURN; END IF;
   IF EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.media'::regclass
-    AND tgname='media_identity_v1' AND tgenabled='O') THEN RETURN; END IF;
+    AND tgname='media_identity_v2' AND tgenabled='O') THEN RETURN; END IF;
   PERFORM set_config('lock_timeout','5s',true);
   PERFORM pg_advisory_xact_lock(1549155131,2);
   LOCK TABLE public.media IN SHARE ROW EXCLUSIVE MODE;
   IF EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.media'::regclass
-    AND tgname='media_identity_v1' AND tgenabled='O') THEN RETURN; END IF;
+    AND tgname='media_identity_v2' AND tgenabled='O') THEN RETURN; END IF;
 
+  IF to_regclass('media_panel_identity.generated') IS NOT NULL THEN
+    EXECUTE 'SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM media_panel_identity.generated'
+      INTO prior_generated_high_water;
+  END IF;
   CREATE SCHEMA IF NOT EXISTS media_panel_identity;
   REVOKE ALL ON SCHEMA media_panel_identity FROM PUBLIC;
   CREATE SEQUENCE IF NOT EXISTS media_panel_identity.generated
     AS bigint MINVALUE 1 MAXVALUE 999999999999 START 1 INCREMENT 1 CACHE 1 NO CYCLE;
   CREATE TABLE IF NOT EXISTS media_panel_identity.numeric_ids (id bigint PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS media_panel_identity.legacy_ids (id text PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS media_panel_identity.allocator_state (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    legacy_high_water bigint NOT NULL CHECK(legacy_high_water BETWEEN 0 AND 999999999999)
+  );
+  INSERT INTO media_panel_identity.allocator_state(singleton,legacy_high_water)
+  VALUES(true,prior_generated_high_water) ON CONFLICT(singleton) DO NOTHING;
   REVOKE ALL ON ALL TABLES IN SCHEMA media_panel_identity FROM PUBLIC;
   REVOKE ALL ON ALL SEQUENCES IN SCHEMA media_panel_identity FROM PUBLIC;
 
-  -- Preserve exact legacy strings: '123' and '000000000123' are distinct URLs.
-  -- Seed only retained evidence. Erased pre-migration history is unknowable.
+  -- Preserve exact legacy strings: '123' and '000000000123' are distinct.
+  -- Seed retained evidence only; erased pre-migration history is unknowable.
   FOR source IN
     SELECT table_name,column_name FROM information_schema.columns
     WHERE table_schema='public' AND (
@@ -65,13 +75,16 @@ BEGIN
       EXECUTE FUNCTION media_panel_identity.preserve_reservations();
   END IF;
 
-  CREATE OR REPLACE FUNCTION media_panel_identity.assign_media_id()
+  CREATE OR REPLACE FUNCTION media_panel_identity.assign_media_id_v2()
   RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $assign$
   DECLARE
     candidate bigint;
-    high_water bigint;
-    used boolean;
+    numeric_value bigint;
+    legacy_high_water bigint;
+    random_bytes bytea;
+    attempt integer;
     live_url text;
+    live_id text;
   BEGIN
     IF TG_OP='UPDATE' THEN
       IF NEW.id IS DISTINCT FROM OLD.id THEN
@@ -79,20 +92,38 @@ BEGIN
       END IF;
       RETURN NEW;
     END IF;
-    -- Allocation and explicit imports share a short transaction lock. No
-    -- pooled-session currval, lastval or caller-supplied allocation ticket.
+    -- The lock serializes generated IDs and explicit imports. A reservation is
+    -- committed atomically with its media row and remains after media deletion.
     PERFORM pg_advisory_xact_lock(1549155131,3);
+    SELECT state.legacy_high_water INTO legacy_high_water
+      FROM media_panel_identity.allocator_state AS state WHERE state.singleton;
+    IF legacy_high_water IS NULL THEN RAISE EXCEPTION 'Media identity allocator is not initialized'; END IF;
     IF NEW.id IS NULL THEN
-      LOOP
-        candidate := nextval('media_panel_identity.generated'::regclass);
-        EXIT WHEN NOT EXISTS (SELECT FROM media_panel_identity.numeric_ids WHERE id=candidate);
+      IF NEW.url IS NOT NULL THEN
+        SELECT id INTO live_id FROM public.media WHERE url=NEW.url FOR KEY SHARE;
+        IF FOUND THEN NEW.id := live_id; RETURN NEW; END IF;
+      END IF;
+      IF legacy_high_water >= 999999999999 THEN RAISE EXCEPTION 'The 12-digit media ID space is exhausted'; END IF;
+      FOR attempt IN 1..10000 LOOP
+        random_bytes := decode(replace(gen_random_uuid()::text,'-',''),'hex');
+        candidate := (((get_byte(random_bytes,0)::bigint << 40) |
+          (get_byte(random_bytes,1)::bigint << 32) |
+          (get_byte(random_bytes,2)::bigint << 24) |
+          (get_byte(random_bytes,3)::bigint << 16) |
+          (get_byte(random_bytes,4)::bigint << 8) |
+          get_byte(random_bytes,5)::bigint) % 999999999999) + 1;
+        IF candidate <= legacy_high_water THEN CONTINUE; END IF;
+        INSERT INTO media_panel_identity.numeric_ids(id) VALUES(candidate)
+          ON CONFLICT DO NOTHING RETURNING id INTO numeric_value;
+        IF FOUND THEN
+          NEW.id := lpad(candidate::text,12,'0');
+          RETURN NEW;
+        END IF;
       END LOOP;
-      NEW.id := lpad(candidate::text,12,'0');
-      RETURN NEW;
+      RAISE EXCEPTION 'Unable to reserve an unused randomized 12-digit media ID; retry';
     END IF;
 
-    -- An explicit ID can update its SAME live record through ON CONFLICT.
-    -- Hold a key lock so concurrent deletion cannot turn this into resurrection.
+    -- An explicit ID can update the SAME live record with its exact source URL.
     SELECT url INTO live_url FROM public.media WHERE id=NEW.id FOR KEY SHARE;
     IF FOUND THEN
       IF live_url IS DISTINCT FROM NEW.url THEN
@@ -101,25 +132,30 @@ BEGIN
       RETURN NEW;
     END IF;
     IF NEW.id::text ~ '^[0-9]{12}$' THEN
-      SELECT last_value,is_called INTO high_water,used FROM media_panel_identity.generated;
-      IF (used AND NEW.id::bigint <= high_water) OR
-        EXISTS (SELECT FROM media_panel_identity.numeric_ids WHERE id=NEW.id::bigint) THEN
+      numeric_value := NEW.id::bigint;
+      IF numeric_value <= legacy_high_water OR numeric_value > 999999999999 THEN
         RAISE EXCEPTION 'Media identity was already issued; create the record without an ID'
           USING ERRCODE='23514';
       END IF;
-      INSERT INTO media_panel_identity.numeric_ids VALUES (NEW.id::bigint);
+      IF EXISTS (SELECT FROM media_panel_identity.numeric_ids WHERE id=numeric_value) THEN
+        RAISE EXCEPTION 'Media identity was already issued; create the record without an ID'
+          USING ERRCODE='23514';
+      END IF;
+      INSERT INTO media_panel_identity.numeric_ids VALUES(numeric_value);
     ELSE
       IF EXISTS (SELECT FROM media_panel_identity.legacy_ids WHERE id=NEW.id) THEN
         RAISE EXCEPTION 'Media identity was already issued; create the record without an ID'
           USING ERRCODE='23514';
       END IF;
-      INSERT INTO media_panel_identity.legacy_ids VALUES (NEW.id);
+      INSERT INTO media_panel_identity.legacy_ids VALUES(NEW.id);
     END IF;
     RETURN NEW;
   END $assign$;
-  REVOKE ALL ON FUNCTION media_panel_identity.assign_media_id() FROM PUBLIC;
-  CREATE TRIGGER media_identity_v1 BEFORE INSERT OR UPDATE OF id ON public.media
-    FOR EACH ROW EXECUTE FUNCTION media_panel_identity.assign_media_id();
+  REVOKE ALL ON FUNCTION media_panel_identity.assign_media_id_v2() FROM PUBLIC;
+  DROP TRIGGER IF EXISTS media_identity_v1 ON public.media;
+  DROP TRIGGER IF EXISTS media_identity_v2 ON public.media;
+  CREATE TRIGGER media_identity_v2 BEFORE INSERT OR UPDATE OF id ON public.media
+    FOR EACH ROW EXECUTE FUNCTION media_panel_identity.assign_media_id_v2();
 END $install_identity$;
 `;
 

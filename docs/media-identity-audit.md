@@ -7,19 +7,26 @@ control storage names; they do not choose a public media ID.
 
 ## Database contract
 
-`media_panel_identity.assign_media_id` runs before every ordinary media INSERT
-and before a primary-key UPDATE. Application creation helpers send NULL for id
-and consume RETURNING id. A NO CYCLE bigint sequence generates twelve-digit
-strings with leading zeroes, from 000000000001 through 999999999999. Exhaustion
-fails rather than wrapping. Existing shorter/alphanumeric identities remain
+`media_panel_identity.assign_media_id_v2` runs before every ordinary media
+INSERT and before a primary-key UPDATE. Application creation helpers send NULL
+for id and consume RETURNING id. The database samples random UUID bytes to
+produce a 12-digit string, then reserves the numeric ID in a private unique
+registry before inserting media. A collision retries with a new random value.
+Existing shorter/alphanumeric and previously generated identities remain
 unchanged.
 
-The sequence's spent range permanently covers generated IDs, including gaps
-from failed statements, rolled-back registration and URL-conflict retries.
-There is no permanent reservation row per generated ID or per deletion. Two
-small primary-key tables retain sparse known/imported identities: bigint for
-exact twelve-digit strings, and text for other legacy strings. In particular,
-123 and 000000000123 remain distinct identities.
+Every committed generated ID is permanently reserved in the private numeric
+registry, including after its media row is deleted. The reservation shares the
+media transaction: if the transaction rolls back, neither the media record nor
+its uncommitted ID reservation was published. The registry also serializes
+concurrent random candidates and explicit imports. A primary-key collision
+causes a fresh candidate to be sampled. Two primary-key tables retain exact
+known/imported identities: bigint for twelve-digit numeric strings, and text
+for other legacy strings. In particular, 123 and 000000000123 remain distinct.
+
+On upgrade from the earlier sequential allocator, its high-water mark is saved
+as a permanently retired numeric prefix. Random candidates in that range are
+discarded, so no old sequential ID can be reused.
 
 A transaction advisory lock serializes generated allocation and explicit
 imports. No currval, lastval, pooled connection state or reusable allocation
@@ -30,16 +37,16 @@ a resurrection window. Otherwise a spent/reserved ID is rejected. A new explicit
 import above the spent range is recorded sparsely. An unused lower number in the
 spent range is intentionally unavailable. Import without an ID to obtain a new
 one. An explicit import rolled back before commit was never published and its
-transactional sparse reservation also rolls back; this differs from generated
-sequence gaps, which stay spent.
+transactional sparse reservation also rolls back. The same applies to a random
+candidate whose media transaction never commits.
 
 Media primary-key changes are rejected. Deleting or truncating media does not
 release IDs. UPDATE, DELETE and TRUNCATE of the reservation tables are rejected.
-The private schema, sequence, tables and trigger functions have PUBLIC privileges
-revoked; the security-definer assignment trigger pins search_path to pg_catalog
-and qualifies its relations. A limited media writer can insert through the
-trigger without access to the private sequence/tables. Installation requires the
-existing schema-management database role.
+The private schema, retired legacy sequence, tables and trigger functions have
+PUBLIC privileges revoked; the security-definer assignment trigger pins
+search_path to pg_catalog and qualifies its relations. A limited media writer
+can insert through the trigger without access to the private sequence/tables.
+Installation requires the existing schema-management database role.
 
 ## Migration and retained history
 
@@ -80,12 +87,12 @@ the receipt mediaState contract remain unchanged.
 The guarantee covers future issued IDs and known retained history. IDs erased
 before this migration with no surviving evidence cannot be reconstructed.
 
-Back up the identity schema, sequence state (including is_called) and sparse
-tables together with media. Never reset or cycle the sequence, discard the
+Back up the identity schema, legacy sequence high-water state and reservation
+tables together with media. Never reset the legacy high-water mark, discard the
 reservations, or restore older uniqueness state over newer issued history.
 Restoring an old database snapshot cannot know IDs issued after that snapshot:
-preserve/merge the maximum-ever sequence high-water mark and all later sparse
-reservations from an independent retained backup/state before permitting writes.
+preserve/merge the maximum legacy high-water mark and all later reservations
+from an independent retained backup/state before permitting writes.
 An ordinary import cannot restore a retired ID; reimport without an ID instead.
 Fresh full-database disaster recovery must preserve the full uniqueness state.
 
@@ -96,8 +103,9 @@ operator powers. No PUBLIC allocator, restore bypass or reset endpoint is added.
 ## Validation
 
 Disposable PostgreSQL 17.12 checks cover concurrent installation, retained-history
-seeding, generated rollback, privileged nextval plus rollback/manual reinsertion,
-committed unused allocations, same-transaction create/delete/reinsert, exact live
+seeding, sequential-to-randomized allocator upgrade, random 12-digit output,
+concurrent candidate reservation, committed deletion/reupload, transactional
+rollback, same-transaction create/delete/reinsert, exact live
 upserts, URL-conflict no-ops, explicit future-ID races, concurrent deletion,
 immutable IDs, media TRUNCATE, protected reservations and a restricted writer.
 Sixty concurrent generated inserts returned distinct IDs. Worker checks use the
@@ -109,7 +117,7 @@ Measured reservation footprint in that disposable PostgreSQL cluster:
 
 | Probe | Before | After |
 | --- | ---: | ---: |
-| One million additional generated sequence values | 65,536 bytes | 65,536 bytes |
+| 100,000 additional generated IDs, including numeric registry | 90,112 bytes | 6,397,952 bytes |
 | Numeric sparse table with 100,000 additional known/imported IDs | 24,576 bytes | 5,914,624 bytes |
 
 These figures describe the identity state in this fixture, not the whole database
