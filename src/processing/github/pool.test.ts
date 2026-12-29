@@ -36,6 +36,8 @@ jest.mock('@/platforms/postgres', () => ({ query: (...args: [string, unknown[]?]
 jest.mock('./store', () => ({ ensureManagedWorkers: async () => {} }));
 jest.mock('./security', () => ({ managedPanelOrigin: () => 'https://panel.example.test' }));
 let mockDemand = 2, mockFailure = false, mockQueueUnavailable = false, mockQueueDrains = false;
+let mockMissingRepository = false;
+const mockDiscover = jest.fn(async (..._args: unknown[]) => ({ complete: true, repositories: [] }));
 const mockActionsReady = jest.fn(async (..._args: unknown[]) => undefined);
 let mockRemote: { id: number; status: string; conclusion: string | null; display_title: string; head_sha: string; path: string; html_url: string }[] = [];
 const mockCancellations: string[] = [];
@@ -43,11 +45,16 @@ const mockDispatches: { reservation: string; repository: string }[] = [];
 jest.mock('../transport', () => ({ supportsProcessorDevices: async () => true, getProcessingTransport: async () => ({ ready: true,
   settings: { orchestratorEnabled: true, videoProcessingEnabled: true, processorRegistrationEnabled: false } }),
 processingRequest: async () => new Response(JSON.stringify({ pending: mockDemand }), { status: mockQueueUnavailable ? 503 : 200 }) }));
-jest.mock('./client', () => ({ GithubRequestError: class extends Error {}, githubToken: async () => 'fixture-token',
+jest.mock('./client', () => ({ GithubRequestError: class extends Error { constructor(readonly status: number, message: string) { super(message); } },
+  discoverRepositories: (...args: unknown[]) => mockDiscover(...args), githubToken: async () => 'fixture-token',
   ensureProcessorActions: (...args: unknown[]) => mockActionsReady(...args),
   repoPath: (name: string) => '/repos/' + name, synchronizeRepository: async () => {},
   github: async (_token: string, path: string, init?: RequestInit) => {
     if (path.startsWith('/repositories/')) {
+      if (mockMissingRepository && path.endsWith('/11')) {
+        const { GithubRequestError } = jest.requireMock('./client') as { GithubRequestError: new (status: number, message: string) => Error };
+        throw new GithubRequestError(404, 'missing');
+      }
       const other = path.endsWith('/12');
       return { id: other ? 12 : 11, owner: { id: other ? 33 : 22 }, full_name: other ? 'fixture-two/renamed' : 'fixture/renamed', default_branch: 'main' };
     }
@@ -87,10 +94,11 @@ beforeAll(async () => {
     ${managedWorkerSchema}`);
 }, 30000);
 beforeEach(async () => {
-  mockActionsReady.mockReset(); mockActionsReady.mockResolvedValue(undefined);
+  mockActionsReady.mockReset(); mockActionsReady.mockResolvedValue(undefined); mockDiscover.mockReset(); mockDiscover.mockResolvedValue({ complete: true, repositories: [] });
+  mockMissingRepository = false;
   await mockQuery('TRUNCATE nileframe_github_runs,nileframe_github_repositories,nileframe_github_accounts,nileframe_processor_devices,auth_users,media,nileframe_processor_assignments');
   await mockQuery('INSERT INTO auth_users VALUES($1,\'active\',\'admin\')', [owner]);
-  await mockQuery('INSERT INTO nileframe_github_accounts(id,owner,login,credential,enabled,worker_limit,provision_state) VALUES(\'22\',$1,\'fixture\',\'encrypted-fixture\',true,5,\'ready\')', [owner]);
+  await mockQuery('INSERT INTO nileframe_github_accounts(id,owner,login,credential,enabled,worker_limit,provision_state,repositories_checked_at) VALUES(\'22\',$1,\'fixture\',\'encrypted-fixture\',true,5,\'ready\',now())', [owner]);
   await mockQuery('INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,enabled,ready_sha,source_sha) VALUES(\'11\',\'22\',\'fixture/original\',\'main\',true,$1,\'source-head\')', ['a'.repeat(40)]);
   mockRemote = []; mockDispatches.length = 0; mockDemand = 2; mockFailure = false; mockQueueUnavailable = false; mockQueueDrains = false;
 });
@@ -123,6 +131,25 @@ it('caps a large queue at five and includes other manually launched processors',
 it('does not dispatch for an empty queue or an unavailable queue', async () => {
   mockDemand = 0; await reconcileManagedWorkers(); expect(mockDispatches).toHaveLength(0);
   mockQueueUnavailable = true; await expect(reconcileManagedWorkers()).rejects.toThrow('live processing queue');
+  expect(mockDispatches).toHaveLength(0);
+});
+it('automatically refreshes a stale connected repository catalog and hides deleted entries', async () => {
+  await mockQuery("UPDATE nileframe_github_accounts SET repositories_checked_at=now()-interval '20 minutes' WHERE id='22'");
+  mockDiscover.mockImplementationOnce(async () => {
+    await mockQuery("UPDATE nileframe_github_repositories SET remote_exists=false,enabled=false,ready_sha=NULL WHERE id='11'");
+    return { complete: true, repositories: [] };
+  });
+  await reconcileManagedWorkers();
+  expect(mockDiscover).toHaveBeenCalledWith(expect.objectContaining({ id: '22' }), false);
+  expect((await mockQuery("SELECT remote_exists,enabled FROM nileframe_github_repositories WHERE id='11'")).rows[0])
+    .toEqual({ remote_exists: false, enabled: false });
+  expect(mockDispatches).toHaveLength(0);
+});
+it('immediately hides a repository confirmed missing by GitHub without deleting its record', async () => {
+  mockMissingRepository = true;
+  await reconcileManagedWorkers();
+  expect((await mockQuery("SELECT remote_exists,enabled,ready_sha FROM nileframe_github_repositories WHERE id='11'")).rows[0])
+    .toEqual({ remote_exists: false, enabled: false, ready_sha: null });
   expect(mockDispatches).toHaveLength(0);
 });
 it('refreshes demand after GitHub work so a queue that drained does not launch idle runners', async () => {
@@ -170,7 +197,7 @@ it('concurrent accounts reserve only the number of files waiting across the whol
   if (!mockPool) return;
   const secondOwner = randomUUID();
   await mockQuery('INSERT INTO auth_users VALUES($1,\'active\',\'admin\')', [secondOwner]);
-  await mockQuery('INSERT INTO nileframe_github_accounts(id,owner,login,credential,enabled,worker_limit,provision_state) VALUES(\'33\',$1,\'fixture-two\',\'fixture\',true,5,\'ready\')', [secondOwner]);
+  await mockQuery('INSERT INTO nileframe_github_accounts(id,owner,login,credential,enabled,worker_limit,provision_state,repositories_checked_at) VALUES(\'33\',$1,\'fixture-two\',\'fixture\',true,5,\'ready\',now())', [secondOwner]);
   await mockQuery('INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,enabled,ready_sha,source_sha) VALUES(\'12\',\'33\',\'fixture-two/renamed\',\'main\',true,$1,\'source-head\')', ['a'.repeat(40)]);
   await Promise.all(Array.from({ length: 5 }, () => reconcileManagedWorkers()));
   expect(mockDispatches).toHaveLength(2); expect(await counts()).toBe(2);

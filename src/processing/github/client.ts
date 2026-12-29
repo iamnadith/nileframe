@@ -139,12 +139,13 @@ export async function discoverRepositories(account: Account, fork = false) {
     if (String(identity.id) !== account.id) throw new Error('GitHub authorization belongs to another account. Reconnect it.');
     await execute('UPDATE nileframe_github_accounts SET login=$2 WHERE id=$1', [account.id, identity.login]);
     let saved = (await execute<Account & { discovery_generation: string | null; discovery_page: number;
-      discovery_first: boolean; fork_if_missing: boolean }>('SELECT * FROM nileframe_github_accounts WHERE id=$1', [account.id])).rows[0];
+      discovery_first: boolean; fork_if_missing: boolean; provision_state: string }>('SELECT * FROM nileframe_github_accounts WHERE id=$1', [account.id])).rows[0];
     if (!saved) throw new Error('Account was disconnected.');
     if (!saved.discovery_generation) {
       saved = (await execute<typeof saved>(`UPDATE nileframe_github_accounts SET discovery_generation=gen_random_uuid(),discovery_page=1,
       discovery_first=NOT EXISTS(SELECT 1 FROM nileframe_github_repositories WHERE account_id=$1),
-      provision_state='discovering',fork_if_missing=$2 WHERE id=$1 RETURNING *`, [account.id, fork])).rows[0];
+      provision_state=CASE WHEN provision_state IN ('ready','needs_choice') THEN provision_state ELSE 'discovering' END,
+      fork_if_missing=$2 WHERE id=$1 RETURNING *`, [account.id, fork])).rows[0];
     } else if (fork) {
       await execute('UPDATE nileframe_github_accounts SET fork_if_missing=true WHERE id=$1', [account.id]);
       saved.fork_if_missing = true;
@@ -168,9 +169,9 @@ export async function discoverRepositories(account: Account, fork = false) {
         }
       }
       if (!related) continue;
-      await execute(`INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,seen_generation)
-      VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET full_name=EXCLUDED.full_name,branch=EXCLUDED.branch,
-      seen_generation=EXCLUDED.seen_generation,
+      await execute(`INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,seen_generation,remote_exists)
+      VALUES($1,$2,$3,$4,$5,true) ON CONFLICT(id) DO UPDATE SET full_name=EXCLUDED.full_name,branch=EXCLUDED.branch,
+      seen_generation=EXCLUDED.seen_generation,remote_exists=true,
       ready_sha=CASE WHEN nileframe_github_repositories.branch=EXCLUDED.branch THEN nileframe_github_repositories.ready_sha ELSE NULL END,
       updated_at=now() WHERE nileframe_github_repositories.account_id=EXCLUDED.account_id`,
       [String(detail.id), account.id, detail.full_name, detail.default_branch, saved.discovery_generation]);
@@ -200,20 +201,23 @@ export async function discoverRepositories(account: Account, fork = false) {
       }
       if (!created) throw new Error('Repository names are occupied. Rename an unused copy or choose an existing compatible repository.');
       if (String(created.owner.id) !== account.id) throw new Error('Fork owner did not match the connected account');
-      await execute(`INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,seen_generation) VALUES($1,$2,$3,$4,$5)
-      ON CONFLICT(id) DO UPDATE SET seen_generation=EXCLUDED.seen_generation WHERE nileframe_github_repositories.account_id=EXCLUDED.account_id`,
+      await execute(`INSERT INTO nileframe_github_repositories(id,account_id,full_name,branch,seen_generation,remote_exists) VALUES($1,$2,$3,$4,$5,true)
+      ON CONFLICT(id) DO UPDATE SET seen_generation=EXCLUDED.seen_generation,remote_exists=true WHERE nileframe_github_repositories.account_id=EXCLUDED.account_id`,
       [String(created.id), account.id, created.full_name, created.default_branch, saved.discovery_generation]);
       found = (await execute<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE account_id=$1 AND seen_generation=$2',
         [account.id, saved.discovery_generation])).rows;
     }
-    await execute('UPDATE nileframe_github_repositories SET enabled=false,ready_sha=NULL WHERE account_id=$1 AND seen_generation IS DISTINCT FROM $2::uuid',
+    await execute(`UPDATE nileframe_github_repositories SET remote_exists=(seen_generation IS NOT DISTINCT FROM $2::uuid),
+      enabled=CASE WHEN seen_generation IS NOT DISTINCT FROM $2::uuid THEN enabled ELSE false END,
+      ready_sha=CASE WHEN seen_generation IS NOT DISTINCT FROM $2::uuid THEN ready_sha ELSE NULL END WHERE account_id=$1`,
       [account.id, saved.discovery_generation]);
     if (saved.discovery_first && found.length === 1) {
       await execute('UPDATE nileframe_github_repositories SET enabled=true WHERE id=$1', [found[0].id]);
       found[0].enabled = true;
     }
     await execute(`UPDATE nileframe_github_accounts SET discovery_generation=NULL,discovery_page=1,
-    provision_state=$2 WHERE id=$1`, [account.id, found.some(repo => repo.enabled) ? 'sync' : 'needs_choice']);
+    provision_state=$2,repositories_checked_at=now() WHERE id=$1`, [account.id,
+      found.some(repo => repo.enabled) ? saved.provision_state === 'ready' ? 'ready' : 'sync' : 'needs_choice']);
     return { complete: true, repositories: found };
   });
 }

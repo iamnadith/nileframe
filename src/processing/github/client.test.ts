@@ -48,6 +48,30 @@ it('renamed and duplicate forks are discovered without overwriting an explicit r
   expect((await mockQuery('SELECT id FROM nileframe_github_repositories WHERE enabled')).rows).toEqual([{ id: '12' }]);
   expect(jest.mocked(global.fetch).mock.calls.some(([url]) => String(url).endsWith('/forks'))).toBe(false);
 });
+it('hides a deleted repository after a completed discovery while retaining its history row', async () => {
+  global.fetch = jest.fn(async input => {
+    const url = new URL(String(input));
+    if (url.pathname === '/user') return response({ id: 22, login: 'fixture' });
+    if (url.pathname === '/user/repos') return response(url.searchParams.get('page') === '1' ? [repo,
+      { ...repo, id: 12, full_name: 'fixture/deleted-copy' }] : []);
+    if (url.pathname === '/repositories/11') return response(repo);
+    if (url.pathname === '/repositories/12') return response({ ...repo, id: 12, full_name: 'fixture/deleted-copy' });
+    throw new Error('Unexpected fixture request');
+  });
+  expect((await discoverRepositories(account, false)).repositories).toHaveLength(2);
+  await mockQuery('UPDATE nileframe_github_repositories SET enabled=true,ready_sha=$1 WHERE id=\'12\'', ['ready-sha']);
+  global.fetch = jest.fn(async input => {
+    const url = new URL(String(input));
+    if (url.pathname === '/user') return response({ id: 22, login: 'fixture' });
+    if (url.pathname === '/user/repos') return response([repo]);
+    if (url.pathname === '/repositories/11') return response(repo);
+    throw new Error('Unexpected fixture request');
+  });
+  expect((await discoverRepositories(account, false)).repositories.map(saved => saved.id)).toEqual(['11']);
+  expect((await mockQuery('SELECT id,enabled,remote_exists,ready_sha FROM nileframe_github_repositories WHERE id=\'12\'')).rows[0])
+    .toEqual({ id: '12', enabled: false, remote_exists: false, ready_sha: null });
+  expect((await mockQuery('SELECT id FROM nileframe_github_repositories ORDER BY id')).rows).toEqual([{ id: '11' }, { id: '12' }]);
+});
 it('forks the full canonical project only after completed discovery finds no compatible repository', async () => {
   global.fetch = jest.fn(async input => {
     const url = new URL(String(input));

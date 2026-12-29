@@ -61,14 +61,15 @@ export async function POST(request: Request) {
         break;
       }
       case 'sync': {
-        const repo = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE id=$1 AND account_id=$2', [String(data.repository ?? ''), account.id])).rows[0];
+        const repo = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE id=$1 AND account_id=$2 AND remote_exists', [String(data.repository ?? ''), account.id])).rows[0];
         if (!repo) return json({ error: 'Repository was not found. Discover repositories first.' }, 404);
         await synchronizeRepository(account, repo);
         break;
       }
       case 'repository': {
         if (typeof data.enabled !== 'boolean') return json({ error: 'Invalid repository selection.' }, 400);
-        await query('UPDATE nileframe_github_repositories SET enabled=$3 WHERE id=$1 AND account_id=$2', [String(data.repository ?? ''), account.id, data.enabled]);
+        const selected = await query('UPDATE nileframe_github_repositories SET enabled=$3 WHERE id=$1 AND account_id=$2 AND remote_exists RETURNING id', [String(data.repository ?? ''), account.id, data.enabled]);
+        if (!selected.rowCount) return json({ error: 'Repository was not found. Discover repositories first.' }, 404);
         if (data.enabled) await query('UPDATE nileframe_github_accounts SET provision_state=\'sync\' WHERE id=$1', [account.id]);
         break;
       }

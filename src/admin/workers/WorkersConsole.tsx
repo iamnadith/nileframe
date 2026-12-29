@@ -94,7 +94,7 @@ export default function WorkersConsole({ initialStatus, configuration, configura
   };
   const active = inventory?.runs.filter(run => activeStates.has(run.state)) ?? [];
   const servers = inventory?.servers?.filter(worker => !worker.revoked_at) ?? [];
-  const history = inventory?.runs.filter(run => !activeStates.has(run.state)).slice(0, 100) ?? [];
+  const history = inventory?.runs.filter(run => !activeStates.has(run.state)).slice(0, 5) ?? [];
   const runList = (runs: Run[]) => (<ul className="flex min-w-0 flex-col divide-y divide-border">{runs.map(run => <li key={run.id} className="flex min-w-0 flex-col gap-3 py-2.5 first:pt-0 last:pb-0">
             <div className="flex flex-col gap-2"><h3 className="break-all text-sm font-medium">{run.repository_name} <span className="font-mono text-xs text-muted-foreground">#{run.github_run_id ?? run.id.slice(0, 8)}</span></h3>
               <Badge variant="secondary">{run.state === 'draining' ? run.stop_requested ? 'Stopping' : 'Finishing current work' : run.state === 'in_progress' ? run.busy ? 'Processing' : 'Idle' : run.state.replaceAll('_', ' ')}{run.conclusion ? ` - ${run.conclusion}` : ''}</Badge></div>

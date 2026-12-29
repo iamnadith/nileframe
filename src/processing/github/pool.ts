@@ -117,18 +117,33 @@ export async function reconcileAccount(account: Account, dispatchAllowed = true)
       if (!discovered.complete) { setupComplete = false; demand = 0; }
     }
     if (ownerAllowed && setupComplete && ['pending', 'discovering', 'sync'].includes(provision?.provision_state)) {
-      const setup = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE account_id=$1 AND enabled', [account.id])).rows;
+      const setup = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE account_id=$1 AND enabled AND remote_exists', [account.id])).rows;
       for (const repo of setup) await synchronizeRepository(account, repo);
       await query('UPDATE nileframe_github_accounts SET provision_state=$2 WHERE id=$1', [account.id, setup.length ? 'ready' : 'needs_choice']);
     }
-    const repos = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE account_id=$1 ORDER BY id', [account.id])).rows;
+    const catalog = (await query<{ provision_state: string; repositories_checked_at: Date | null }>(
+      'SELECT provision_state,repositories_checked_at FROM nileframe_github_accounts WHERE id=$1', [account.id])).rows[0];
+    if (ownerAllowed && ['ready', 'needs_choice'].includes(catalog?.provision_state) &&
+        (!catalog.repositories_checked_at || Date.now() - new Date(catalog.repositories_checked_at).getTime() >= 15 * 60_000)) {
+      await discoverRepositories(account, false);
+    }
+    const repos = (await query<SavedRepository>('SELECT * FROM nileframe_github_repositories WHERE account_id=$1 AND remote_exists ORDER BY id', [account.id])).rows;
     const active = (await query<ManagedRun>('SELECT * FROM nileframe_github_runs WHERE account_id=$1 AND state=ANY($2)', [account.id, ACTIVE_STATES])).rows;
     let external = 0;
     for (const repo of repos) {
       // Numeric identity survives rename and catches transfers before dispatch.
-      const current = await github<any>(token, `/repositories/${repo.id}`);
+      let current: any;
+      try { current = await github<any>(token, `/repositories/${repo.id}`); }
+      catch (error) {
+        if (error instanceof GithubRequestError && error.status === 404) {
+          await query('UPDATE nileframe_github_repositories SET remote_exists=false,enabled=false,ready_sha=NULL WHERE id=$1 AND account_id=$2', [repo.id, account.id]);
+          repo.enabled = false; repo.ready_sha = null;
+          continue;
+        }
+        throw error;
+      }
       if (String(current.owner.id) !== account.id) throw new Error('A registered repository changed owner. Review the account before dispatching.');
-      await query(`UPDATE nileframe_github_repositories SET full_name=$2,branch=$3,
+      await query(`UPDATE nileframe_github_repositories SET full_name=$2,branch=$3,remote_exists=true,
         ready_sha=CASE WHEN branch=$3 THEN ready_sha ELSE NULL END WHERE id=$1`, [repo.id, current.full_name, current.default_branch]);
       repo.full_name = current.full_name;
       if (repo.branch !== current.default_branch) repo.ready_sha = null;
@@ -236,7 +251,7 @@ export async function reconcileAccount(account: Account, dispatchAllowed = true)
       // Fence before the irreversible network call. A timeout never releases capacity.
       const valid = await query(`UPDATE nileframe_github_runs SET state='uncertain',dispatch_attempted_at=now() WHERE id=$1 AND state='reserved' AND EXISTS(
         SELECT 1 FROM nileframe_github_accounts WHERE id=$2 AND lease_token=$3 AND lease_until>now() AND enabled)
-        AND EXISTS(SELECT 1 FROM nileframe_github_repositories WHERE id=$4 AND account_id=$2 AND enabled AND ready_sha=$5)
+        AND EXISTS(SELECT 1 FROM nileframe_github_repositories WHERE id=$4 AND account_id=$2 AND enabled AND remote_exists AND ready_sha=$5)
         AND EXISTS(SELECT 1 FROM auth_users u JOIN nileframe_github_accounts a ON a.owner=u.id
           WHERE a.id=$2 AND u.status='active' AND u.role IN ('admin','superadmin'))
         RETURNING id`, [run.id, account.id, lease, run.repository_id, run.sha]);
@@ -285,8 +300,10 @@ export async function reconcileManagedWorkers() {
   let queueError: unknown;
   if (configured) try { await readManagedDemand(); } catch (error) { queueError = error; }
   const accounts = (await query<Account>(`SELECT * FROM nileframe_github_accounts a WHERE
-    ($2 AND (provision_state IN ('pending','discovering','sync') OR enabled)) OR EXISTS(
-    SELECT 1 FROM nileframe_github_runs r WHERE r.account_id=a.id AND r.state=ANY($1)) ORDER BY id`, [ACTIVE_STATES, configured])).rows;
+    ($2 AND (a.provision_state IN ('pending','discovering','sync') OR a.enabled OR
+      (a.provision_state IN ('ready','needs_choice') AND
+       (a.repositories_checked_at IS NULL OR a.repositories_checked_at<now()-interval '15 minutes')))) OR EXISTS(
+    SELECT 1 FROM nileframe_github_runs r WHERE r.account_id=a.id AND r.state=ANY($1)) ORDER BY a.id`, [ACTIVE_STATES, configured])).rows;
   for (const account of accounts) await reconcileAccount(account, configured && !queueError);
   if (queueError) throw queueError;
 }

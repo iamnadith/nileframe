@@ -14,11 +14,13 @@ ALTER TABLE nileframe_github_accounts ADD COLUMN IF NOT EXISTS discovery_page in
 ALTER TABLE nileframe_github_accounts ADD COLUMN IF NOT EXISTS discovery_first boolean NOT NULL DEFAULT false;
 ALTER TABLE nileframe_github_accounts ADD COLUMN IF NOT EXISTS fork_if_missing boolean NOT NULL DEFAULT true;
 ALTER TABLE nileframe_github_accounts ADD COLUMN IF NOT EXISTS external_active integer NOT NULL DEFAULT 0;
+ALTER TABLE nileframe_github_accounts ADD COLUMN IF NOT EXISTS repositories_checked_at timestamptz;
 CREATE TABLE IF NOT EXISTS nileframe_github_repositories (
   id text PRIMARY KEY, account_id text NOT NULL REFERENCES nileframe_github_accounts(id),
   full_name text NOT NULL, branch text NOT NULL, enabled boolean NOT NULL DEFAULT false,
-  ready_sha text, updated_at timestamptz NOT NULL DEFAULT now()
+  ready_sha text, updated_at timestamptz NOT NULL DEFAULT now(), remote_exists boolean NOT NULL DEFAULT true
 );
+ALTER TABLE nileframe_github_repositories ADD COLUMN IF NOT EXISTS remote_exists boolean NOT NULL DEFAULT true;
 ALTER TABLE nileframe_github_repositories ADD COLUMN IF NOT EXISTS actions_checked_at timestamptz;
 CREATE TABLE IF NOT EXISTS nileframe_github_runs (
   id uuid PRIMARY KEY, account_id text NOT NULL REFERENCES nileframe_github_accounts(id),

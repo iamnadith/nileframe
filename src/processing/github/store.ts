@@ -28,13 +28,17 @@ export async function workerInventory(owner: string) {
   const [accounts, repositories, runs, oauth, servers] = await Promise.all([
     query('SELECT id,login,enabled,worker_limit,error,checked_at,provision_state,discovery_page,backoff_until,external_active FROM nileframe_github_accounts WHERE owner=$1 ORDER BY login', [owner]),
     query(`SELECT r.id,r.account_id,r.full_name,r.branch,r.enabled,r.ready_sha FROM nileframe_github_repositories r
-      JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1 ORDER BY r.full_name`, [owner]),
-    query(`SELECT r.id,r.account_id,r.repository_id,r.repository_name,r.state,r.github_run_id,r.conclusion,r.url,
-      r.created_at,r.touched_at,r.busy,r.claim_until,r.stop_requested FROM nileframe_github_runs r
-      JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1
-      ORDER BY (r.state=ANY($2)) DESC,r.created_at DESC LIMIT
-        (100 + (SELECT count(*) FROM nileframe_github_runs g JOIN nileframe_github_accounts x ON x.id=g.account_id
-          WHERE x.owner=$1 AND g.state=ANY($2)))`, [owner, ACTIVE_STATES]),
+      JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1 AND r.remote_exists ORDER BY r.full_name`, [owner]),
+    query(`WITH owned AS (
+        SELECT r.id,r.account_id,r.repository_id,r.repository_name,r.state,r.github_run_id,r.conclusion,r.url,
+          r.created_at,r.touched_at,r.busy,r.claim_until,r.stop_requested,r.state=ANY($2) AS active
+        FROM nileframe_github_runs r JOIN nileframe_github_accounts a ON a.id=r.account_id WHERE a.owner=$1
+      ), recent_history AS (
+        SELECT id FROM owned WHERE NOT active ORDER BY created_at DESC LIMIT 5
+      )
+      SELECT id,account_id,repository_id,repository_name,state,github_run_id,conclusion,url,created_at,touched_at,busy,claim_until,stop_requested
+      FROM owned WHERE active OR id IN (SELECT id FROM recent_history)
+      ORDER BY active DESC,created_at DESC`, [owner, ACTIVE_STATES]),
     githubOAuthSettings(),
     serverProcessorInventory(owner),
   ]);
