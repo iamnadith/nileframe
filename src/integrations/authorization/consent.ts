@@ -1,3 +1,4 @@
+import { assertApplicationEnabled } from './guard';
 import { query, withPostgresTransaction } from '@/platforms/postgres';
 import { getAccessConfig } from '@/access/enrollment';
 import { UploadError } from '@/access/uploads/jobs';
@@ -38,6 +39,7 @@ export async function readProjectApproval(requestId:string,ownerId:string):Promi
 export async function requestProjectConsent(identity:ConsentIdentity):Promise<{id:string;connected:boolean}>{
   await ensureProjects();
   return withPostgresTransaction(async client=>{
+    await assertApplicationEnabled(client,identity.dashboard,identity.installationId,identity.clientId);
     // Serialize approval, revocation and grant renewal for exactly this client.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[identity.dashboard+'|'+identity.installationId,identity.clientId+'|'+identity.owner]);
     const {rows:[legacy]}=await client.query<{approved_at:Date|null;revoked_at:Date|null;security_nonce:string|null;scopes:string[];valid:boolean}>(`SELECT approved_at,revoked_at,security_nonce,scopes,(expires_at>now()) AS valid
@@ -79,6 +81,7 @@ export async function setProjectConsent(requestId:string,ownerId:string,approve:
   return withPostgresTransaction(async client=>{
     const {rows:[identity]}=await client.query<{client_id:string}>('SELECT client_id FROM nileframe_project_approvals WHERE id=$1 AND owner=$2 AND dashboard_origin=$3 AND installation_id=$4',[requestId,ownerId,config.dashboard,config.installationId]);
     if(!identity)throw new UploadError(404,'approval_unknown','This approval belongs to another account or installation.');
+    if(approve)await assertApplicationEnabled(client,config.dashboard,config.installationId,identity.client_id);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[config.dashboard+'|'+config.installationId,identity.client_id+'|'+ownerId]);
     const {rows:[request]}=await client.query<{scopes:string[];valid:boolean}>('SELECT scopes,(expires_at>now()) AS valid FROM nileframe_project_approvals WHERE id=$1 AND owner=$2 FOR UPDATE',[requestId,ownerId]);
     if(approve&&!request.valid)throw new UploadError(409,'approval_expired','Start a fresh project access check before approving.');

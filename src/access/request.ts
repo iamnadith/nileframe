@@ -33,23 +33,39 @@ export async function readConnectorEnrollment(config: AccessConfig) {
     signal: AbortSignal.timeout(12_000),
   });
   if (!response.ok) throw new Error(`Nileframe connector could not verify enrollment (${response.status}).`);
-  const result = await response.json() as { installationId?: string; origin?: string; enabled?: boolean; authMethods?: string[] };
+  const result = await response.json() as {
+    installationId?: string; origin?: string; enabled?: boolean; authMethods?: string[];
+    authOptionsVersion?: number; snapshotTagVersion?: number; mobileSyncVersion?: number; memberMfaVersion?: number;
+  };
   if (result.installationId !== config.installationId || result.origin !== config.panel ||
       typeof result.enabled !== 'boolean') throw new Error('Nileframe connector installation does not match.');
-  return result;
+  // Only negotiated capabilities enter the sync cache. Extra response fields
+  // must never become panel settings, provider credentials or endpoints.
+  const labels = ['Password', 'Google', 'Email', 'SMS', 'Authenticator', 'Passkey'];
+  const methods = result.authMethods;
+  return {
+    installationId: config.installationId, origin: config.panel, enabled: result.enabled,
+    authMethods: Array.isArray(methods) ? labels.filter(label => methods.includes(label)) : [],
+    authOptionsVersion: result.authOptionsVersion === 1 ? 1 : undefined,
+    snapshotTagVersion: result.snapshotTagVersion === 1 ? 1 : undefined,
+    mobileSyncVersion: result.mobileSyncVersion === 1 ? 1 : undefined,
+    memberMfaVersion: result.memberMfaVersion === 1 ? 1 : undefined,
+  };
 }
 
 export async function accessRequest(
   config: AccessConfig,
-  endpoint: 'sync' | 'handoffs' | 'panels',
+  endpoint: 'sync' | 'handoffs' | 'panels' | 'applications',
   payload: object,
   timeout = 12_000,
+  snapshotTag?: string,
 ) {
   return fetch(new URL(`/api/v1/connector/${endpoint}`, config.dashboard), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.credential}`,
       'Content-Type': 'application/json',
+      ...(endpoint === 'sync' && snapshotTag && { 'If-Match': snapshotTag }),
     },
     body: JSON.stringify({ ...payload, installationId: config.installationId }),
     redirect: 'error',

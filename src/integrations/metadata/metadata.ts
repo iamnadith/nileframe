@@ -47,7 +47,7 @@ export async function syncAssetMetadata(user:ProjectUser,uploadId:string,generat
   return withPostgresTransaction(async client=>{
     // Follow the same lock order as registration and completion.
     await client.query('SELECT id FROM nileframe_desktop_uploads WHERE id=$1 AND owner=$2 FOR UPDATE',[uploadId,user.id]);
-    await bindingGuard(user,uploadId,generation)(client);
+    await bindingGuard(user,uploadId,generation,'media:metadata')(client);
     const {rows:[current]}=await client.query<Binding>('SELECT * FROM nileframe_project_assets WHERE client_id=$1 AND asset_id=$2 FOR UPDATE',[user.clientId,binding.asset_id]);
     if(current.generation!==generation)throw new UploadError(409,'stale_worker','A newer worker owns this asset.');
     const {rows:[previous]}=await client.query<{input_hash:string;data:SyncReceipt}>('SELECT input_hash,data FROM nileframe_project_events WHERE client_id=$1 AND asset_id=$2 AND request_id=$3',[user.clientId,binding.asset_id,input.requestId]);

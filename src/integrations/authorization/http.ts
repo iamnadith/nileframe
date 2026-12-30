@@ -35,13 +35,24 @@ export async function projectUser(request:Request,scope:'media:upload'|'media:me
   if(!await desktopUploadStorage())throw new UploadError(409,'storage_unavailable','Configure a supported upload storage destination in this panel.');
   return {id:account.id,clientId:parsed.data.clientId,installationId:config.installationId,dashboard:config.dashboard,grantId:parsed.data.grantId,name:parsed.data.clientName};
 }
-export async function localApprover(){
-  const session=await auth();
-  if(!isVerifiedSession(session)||!hasCapability(session.user.role,'upload'))throw new UploadError(403,'verification_required','Complete local panel sign-in and verification first.');
-  const account=await findUserById(session.user.id);
-  if(!account||account.status!=='active'||!account.emailVerified||!hasCapability(account.role,'upload')||account.registrationApproval==='pending'||account.registrationApproval==='rejected')throw new UploadError(403,'access_revoked','The local account is unavailable.');
+async function applicationUser(capability: 'view' | 'upload') {
+  const session = await auth();
+  if (!isVerifiedSession(session) || !hasCapability(session.user.role, capability)) {
+    throw new UploadError(403, 'verification_required', 'Complete local panel sign-in and verification first.');
+  }
+  const account = await findUserById(session.user.id);
+  if (!account || account.status !== 'active' || !account.emailVerified ||
+    !hasCapability(account.role, capability) || account.registrationApproval === 'pending' ||
+    account.registrationApproval === 'rejected') {
+    throw new UploadError(403, 'access_revoked', 'The local account is unavailable.');
+  }
   return account;
 }
+
+// A verified panel member can see the system connection. Viewing this status
+// must never confer approval, upload or connector management permissions.
+export const applicationViewer = () => applicationUser('view');
+export const localApprover = () => applicationUser('upload');
 export async function projectJson<T>(request:Request,shape:z.ZodType<T>,maxBytes=128000):Promise<T>{
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')throw new UploadError(415,'invalid_request','Send application/json.');
   const input=shape.safeParse(await readBoundedJson(request,maxBytes));if(!input.success)throw new UploadError(400,'invalid_request','Invalid integration request fields.');return input.data;

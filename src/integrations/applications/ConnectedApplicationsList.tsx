@@ -13,6 +13,7 @@ import {
   approveProject,
   revokeProject,
 } from '@/integrations/authorization/actions';
+import { approveDashboardApplication } from './actions';
 import AccessSubmitButton from './AccessSubmitButton';
 
 export type ApplicationAccess = {
@@ -21,13 +22,21 @@ export type ApplicationAccess = {
   name: string;
   grantId: string;
   scopes: string[];
+  approvedScopes?: string[];
   status: 'connected' | 'pending' | 'revoked';
   canApprove: boolean;
   dashboardOrigin?: string;
   installationId?: string;
+  dashboardGrant?: boolean;
+  availability?: 'active' | 'inactive' | 'unknown' | 'blocked' | 'restricted';
 };
 
 const scopeLabels: Record<string, string> = {
+  'media:delete': 'Delete application uploads',
+  'panels:read': 'View accessible panels',
+  profile: 'Read profile',
+  email: 'Read email',
+  offline_access: 'Stay connected',
   'media:upload': 'Upload media',
   'media:metadata': 'Synchronize metadata',
 };
@@ -53,6 +62,49 @@ export function AccessScopes({ scopes }: { scopes: string[] }) {
   </div>;
 }
 
+export function ConnectionState({ application }: { application: ApplicationAccess }) {
+  const state = application.availability;
+  if (!state || state === 'active') return <AccessStatus value={application.status} />;
+  const labels = {
+    unknown: 'Not verified',
+    inactive: 'Dashboard access ended',
+    blocked: 'Blocked on this panel',
+    restricted: 'Permission changed',
+  };
+  return <Badge variant="outline">{labels[state]}</Badge>;
+}
+
+export function ApplicationActions({ application }: { application: ApplicationAccess }) {
+  const revoke = application.requestId && (application.status === 'connected' || application.approvedScopes)
+    ? <form action={revokeProject}>
+      <input type="hidden" name="request" value={application.requestId} />
+      <AccessSubmitButton revoke pendingLabel="Revoking access">Revoke access</AccessSubmitButton>
+    </form> : null;
+  if (application.status === 'connected') return revoke;
+  const existing = revoke && application.approvedScopes && <div className="flex min-w-0 flex-col items-start gap-2">
+    <p className="text-sm text-muted-foreground">Previously approved on this panel</p>
+    <AccessScopes scopes={application.approvedScopes} />
+    {revoke}
+  </div>;
+  if (!application.canApprove) return existing || <span className="text-sm text-muted-foreground">
+    {application.availability === 'blocked'
+      ? 'A panel administrator has blocked this application.'
+      : 'Open the application to request access again.'}
+  </span>;
+  const approve = <form action={application.dashboardGrant ? approveDashboardApplication : approveProject}>
+    <input type="hidden" name="request" value={application.requestId} />
+    <input type="hidden" name="grant" value={application.grantId} />
+    <input type="hidden" name="client" value={application.clientId} />
+    <input type="hidden" name="installation" value={application.installationId} />
+    <AccessSubmitButton pendingLabel="Approving application">
+      {application.status === 'revoked' ? 'Approve again' : 'Approve application'}
+    </AccessSubmitButton>
+  </form>;
+  return existing ? <div className="flex min-w-0 flex-col items-start gap-4">
+    {approve}{existing}
+  </div> : approve;
+}
+
 export default function ConnectedApplicationsList({
   applications,
   owner,
@@ -72,19 +124,21 @@ export default function ConnectedApplicationsList({
   </Empty>;
   return <ul className="overflow-hidden rounded-lg border">
     {applications.map(application => <li
-      key={application.clientId + application.requestId}
+      key={application.clientId}
       className="flex flex-col gap-4 border-b p-4 last:border-b-0"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
-          <h2 className="break-words text-base font-medium">
-            {application.name}
+          <h2 className="wrap-anywhere text-base font-medium">
+            <Link className="hover:underline" href={'/integrations/approve?client=' + encodeURIComponent(application.clientId)}>
+              {application.name}
+            </Link>
           </h2>
-          <p className="text-sm text-muted-foreground">
+          <p className="wrap-anywhere text-sm text-muted-foreground">
             Panel account: {owner}
           </p>
         </div>
-        <AccessStatus value={application.status} />
+        <ConnectionState application={application} />
       </div>
       <AccessScopes scopes={application.scopes} />
       <details className="min-w-0 text-sm">
@@ -109,26 +163,13 @@ export default function ConnectedApplicationsList({
           variant="ghost"
           size="sm"
           render={<Link
-            href={'/integrations/approve?request=' + application.requestId}
+            href={'/integrations/approve?client=' + encodeURIComponent(application.clientId)}
           />}
         >
           View access
           <ArrowRight data-icon="inline-end" />
         </Button>
-        {application.status === 'connected' ? <form action={revokeProject}>
-          <input type="hidden" name="request" value={application.requestId} />
-          <AccessSubmitButton revoke pendingLabel="Revoking access">
-            Revoke access
-          </AccessSubmitButton>
-        </form> : application.canApprove ? <form action={approveProject}>
-          <input type="hidden" name="request" value={application.requestId} />
-          <AccessSubmitButton pendingLabel="Approving application">
-            {application.status === 'revoked'
-              ? 'Approve again' : 'Approve application'}
-          </AccessSubmitButton>
-        </form> : <span className="text-sm text-muted-foreground">
-          Open the application to request access again.
-        </span>}
+        <ApplicationActions application={application} />
       </div>
     </li>)}
   </ul>;

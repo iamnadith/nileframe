@@ -1,6 +1,7 @@
 /** @jest-environment ./test/pglite-environment.cjs */
 import type { PGlite } from '@electric-sql/pglite';
 import { randomUUID } from 'node:crypto';
+import { ensureProjects } from '@/integrations/schema';
 import { createAsset, assetReceipt, projectBinding } from '@/integrations/uploads/bindings';
 import { metadataSync, syncAssetMetadata } from '@/integrations/metadata/metadata';
 import type { ProjectUser } from '@/integrations/authorization/http';
@@ -36,13 +37,13 @@ beforeAll(async()=>{
     CREATE TABLE media(id text PRIMARY KEY,url text,title text,reference_code text,caption text,semantic_description text,tags text[],categories text[],studio text,performers text[],content_type text[],hidden boolean,exclude_from_feeds boolean,transcode_status text,media_type text DEFAULT 'video',custom_groups jsonb NOT NULL DEFAULT '{}',updated_at timestamptz DEFAULT now());
     CREATE UNIQUE INDEX media_reference_code_unique ON media(lower(btrim(reference_code))) WHERE nullif(btrim(reference_code),'') IS NOT NULL;`);
   await mockQuery("INSERT INTO auth_users(id,status,role,email_verified,login_verification_nonce) VALUES($1,'active','admin',true,null)",[user.id]);
-  await createAsset(user,input());
+  await ensureProjects();
   await ensureGroupConfiguration();
 },30000);
 beforeEach(async()=>{mockCodes=true;await mockDb.exec('TRUNCATE nileframe_project_assets,nileframe_project_events,nileframe_project_approvals,nileframe_project_consents,nileframe_desktop_uploads,media');
   await mockQuery('UPDATE media_group_configuration SET revision=0,groups=$1',[JSON.stringify([...BUILTIN_GROUPS,...customGroups])]);
-  await mockQuery("INSERT INTO nileframe_project_approvals(id,client_id,client_name,owner,grant_id,scopes,approved_at,expires_at,dashboard_origin,installation_id) VALUES($1,$2,'Flow',$3,$4,'{}',now(),now()+interval '1 day',$5,$6)",[randomUUID(),user.clientId,user.id,user.grantId,user.dashboard,user.installationId]);
-  await mockQuery("INSERT INTO nileframe_project_consents(dashboard_origin,installation_id,client_id,owner,scopes,approved_at,revoked_at) VALUES($1,$2,$3,$4,'{}',now(),null)",[user.dashboard,user.installationId,user.clientId,user.id]);
+  await mockQuery("INSERT INTO nileframe_project_approvals(id,client_id,client_name,owner,grant_id,scopes,approved_at,expires_at,dashboard_origin,installation_id) VALUES($1,$2,'Flow',$3,$4,'{media:upload,media:metadata}',now(),now()+interval '1 day',$5,$6)",[randomUUID(),user.clientId,user.id,user.grantId,user.dashboard,user.installationId]);
+  await mockQuery("INSERT INTO nileframe_project_consents(dashboard_origin,installation_id,client_id,owner,scopes,approved_at,revoked_at) VALUES($1,$2,$3,$4,'{media:upload,media:metadata}',now(),null)",[user.dashboard,user.installationId,user.clientId,user.id]);
 });
 it('rechecks grant approval inside the metadata transaction before writing',async()=>{
   const {file,id}=await registered();

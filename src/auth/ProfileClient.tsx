@@ -920,19 +920,21 @@ export default function ProfileClient({
                 </p>
               )
             )}
-            {hasCapability(user.role, 'upload') && <>
+            {hasCapability(user.role, 'view') && <>
               <Separator />
               <SettingRow
                 icon={<ShieldCheck className="size-4" />}
                 title="Connected applications"
-                description="Review application permissions and revoke access."
+                description={hasCapability(user.role, 'upload')
+                  ? 'Review Dashboard, application permissions and panel access.'
+                  : 'View the Dashboard connection for this panel.'}
               >
                 <Button
                   variant="outline"
                   size="sm"
                   render={<Link href="/integrations" />}
                 >
-                  Manage access
+                  {hasCapability(user.role, 'upload') ? 'Manage access' : 'View connection'}
                   <ArrowUpRight data-icon="inline-end" />
                 </Button>
               </SettingRow>

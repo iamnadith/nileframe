@@ -1,7 +1,13 @@
+import { DashboardConnection, PanelApplicationAccess } from './ConnectionPage';
 import { render, screen } from '@testing-library/react';
 import ConnectedApplicationsList, {
   type ApplicationAccess,
 } from './ConnectedApplicationsList';
+
+jest.mock('./actions', () => ({
+  approveDashboardApplication: jest.fn(),
+  setPanelApplication: jest.fn(),
+}));
 
 jest.mock('@/integrations/authorization/actions', () => ({
   approveProject: jest.fn(),
@@ -69,6 +75,72 @@ it('offers explicit reapproval only for a current request', () => {
     owner="operator@example.test"
   />);
   expect(screen.getByRole('button', { name: 'Approve again' })).toBeTruthy();
+});
+
+it('shows the system connection without a user grant and restricts management', () => {
+  const system = {
+    dashboard: 'https://dashboard.example.test',
+    installationId: application.installationId!,
+    status: 'connected' as const, lastSync: '2026-09-05T10:00:00Z', apps: [],
+  };
+  const { rerender } = render(<DashboardConnection system={system} manage={false} />);
+  expect(screen.getByText('Nileframe Dashboard')).toBeTruthy();
+  expect(screen.getByText('Connected')).toBeTruthy();
+  expect(screen.queryByText('Manage connection')).toBeNull();
+  rerender(<DashboardConnection system={{ ...system, status: 'paused' }} manage />);
+  expect(screen.getByText('Sync paused')).toBeTruthy();
+  expect(screen.getByText('Manage connection').closest('a')?.getAttribute('href'))
+    .toBe('/admin/settings/access');
+});
+
+it('opens a Dashboard application before it has a local approval request', () => {
+  render(<ConnectedApplicationsList owner="admin@example.test" applications={[{
+    ...application, requestId: '', status: 'pending', dashboardGrant: true,
+    canApprove: true, availability: 'active',
+  }]} />);
+  expect(screen.getByRole('link', { name: /View access/ }).getAttribute('href'))
+    .toBe('/integrations/approve?client=' + application.clientId);
+  expect(screen.getByRole('button', { name: 'Approve application' })
+    .closest('form')?.querySelector<HTMLInputElement>('[name=grant]')?.value)
+    .toBe(application.grantId);
+});
+
+it('links the panel-wide directory to the same access page without exposing a personal grant', () => {
+  const entry = { name: 'Nileframe Flow', clientId: application.clientId, blocked: false };
+  const system = {
+    dashboard: 'https://dashboard.example.test',
+    installationId: application.installationId!,
+    status: 'connected' as const, lastSync: '2026-10-05T10:00:00Z', apps: [entry],
+  };
+  const { rerender } = render(<DashboardConnection system={system} manage={false} />);
+  expect(screen.queryByText(entry.name)).toBeNull();
+  expect(screen.queryByText(system.installationId)).toBeNull();
+  rerender(<DashboardConnection system={system} manage />);
+  expect(screen.getByRole('link', { name: /View panel access/ }).getAttribute('href'))
+    .toBe('/integrations/approve?client=' + entry.clientId);
+  rerender(<PanelApplicationAccess app={entry} system={system} />);
+  expect(screen.queryByText(application.grantId)).toBeNull();
+  expect(screen.getByText('Block on this panel').closest('form')
+    ?.querySelector<HTMLInputElement>('[name=client]')?.value).toBe(entry.clientId);
+  rerender(<PanelApplicationAccess app={{ ...entry, blocked: true }} system={system} />);
+  expect(screen.getByText('Restore on this panel').closest('form')
+    ?.querySelector<HTMLInputElement>('[name=operation]')?.value).toBe('restore');
+});
+
+it('keeps an existing approval revocable without accepting additional permissions', () => {
+  const pending = {
+    ...application, approvedScopes: ['media:upload'], status: 'pending' as const, canApprove: true,
+  };
+  const { rerender } = render(<ConnectedApplicationsList owner="member@test" applications={[pending]} />);
+  expect(screen.getByText('Previously approved on this panel')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Approve application' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Revoke access' }).closest('form')
+    ?.querySelector<HTMLInputElement>('[name=request]')?.value).toBe(pending.requestId);
+  rerender(<ConnectedApplicationsList owner="member@test" applications={[{
+    ...pending, availability: 'restricted', canApprove: false,
+  }]} />);
+  expect(screen.queryByRole('button', { name: 'Approve application' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Revoke access' })).toBeTruthy();
 });
 
 it('provides an honest empty inventory without creating a connection', () => {

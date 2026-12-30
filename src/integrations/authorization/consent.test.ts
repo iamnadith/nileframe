@@ -1,7 +1,9 @@
 /** @jest-environment ./test/pglite-environment.cjs */
 import type {PGlite} from '@electric-sql/pglite';
 import {randomUUID} from 'node:crypto';
-import {projectUser,localApprover} from './http';
+import { applicationConnections } from '../applications/connections';
+import { approveDashboardApplication,setPanelApplication } from '../applications/actions';
+import {projectUser,localApprover,applicationViewer} from './http';
 import {approveProject,revokeProject} from './actions';
 import {readProjectApproval,readProjectApprovals,setProjectConsent} from './consent';
 import {bindingGuard} from '@/integrations/uploads/bindings';
@@ -46,7 +48,7 @@ beforeAll(async()=>{
   global.fetch=jest.fn(async()=>new Response(JSON.stringify(mockIdentity),{status:200,headers:{'content-type':'application/json'}}));
 },30000);
 beforeEach(async()=>{
-  await mockDb.exec('TRUNCATE auth_users,nileframe_project_approvals,nileframe_project_consents,nileframe_project_assets,nileframe_project_events');
+  await mockDb.exec('TRUNCATE auth_users,nileframe_project_blocks,nileframe_project_approvals,nileframe_project_consents,nileframe_project_assets,nileframe_project_events');
   await mockQuery("INSERT INTO auth_users VALUES($1,'active','admin',true,null,'verified:login-one')",[owner]);
   await mockQuery('UPDATE nileframe_connector_settings SET sync_enabled=true');
   mockConfig={dashboard:'https://hub.example.test',panel:'https://panel.example.test',installationId:installation,credential:'fixture-connector'};
@@ -55,6 +57,73 @@ beforeEach(async()=>{
   jest.mocked(global.fetch).mockClear();
 });
 afterAll(async()=>{global.fetch=realFetch;await mockTail.catch(()=>undefined);await mockDb.close();});
+
+it('lets a verified viewer see connector status but never approve, manage, or list other grants', async () => {
+  await mockQuery("UPDATE auth_users SET role='user' WHERE id=$1",[owner]);
+  mockSession={user:{...mockAccount,role:'user',twoFactorPending:false}};
+  const viewer = await applicationViewer();
+  await expect(localApprover()).rejects.toMatchObject({ code: 'verification_required' });
+  jest.mocked(global.fetch).mockResolvedValueOnce(Response.json({
+    installationId:installation, enabled:true, available:true, lastSync:new Date().toISOString(),
+    installed:[{clientId,name:'Nileframe Flow'}],
+    applications:[{clientId,name:'Nileframe Flow',grantId:mockIdentity.grantId,scopes:['media:upload']}],
+  }));
+  expect(await applicationConnections(viewer)).toMatchObject({
+    system:{status:'connected',apps:[]},applications:[],
+  });
+  expect(JSON.parse(String(jest.mocked(global.fetch).mock.calls[0][1]?.body)).includeInstallation).toBe(false);
+  await expect(setPanelApplication(new FormData())).rejects.toMatchObject({ code:'verification_required' });
+  mockSession=null;
+  await expect(applicationViewer()).rejects.toMatchObject({ code:'verification_required' });
+});
+
+it('discovers Dashboard grants before first access and keeps system and account controls independent',async()=>{
+  const grant = { clientId, grantId:mockIdentity.grantId, name:'Nileframe Flow', scopes:['media:upload'] };
+  const response = (applications:typeof grant[],id=installation) => {
+    jest.mocked(global.fetch).mockResolvedValueOnce(Response.json({
+      installationId:id, enabled:true, available:true, lastSync:new Date().toISOString(),
+      installed:[{clientId,name:grant.name}], applications,
+    }));
+  };
+  response([]);
+  const first=await applicationConnections(mockAccount);
+  expect(first.applications).toEqual([]);
+  expect(first.system).toMatchObject({status:'connected',apps:[{clientId,blocked:false}]});
+  response([grant]);
+  const listed=await applicationConnections(mockAccount);
+  expect(listed.applications[0]).toMatchObject({clientId,status:'pending',canApprove:true});
+  expect((await mockQuery('SELECT 1 FROM nileframe_project_approvals')).rows).toHaveLength(0);
+  const state=new FormData();
+  state.set('client',clientId);state.set('grant',grant.grantId);state.set('installation',installation);
+  state.set('dashboard',mockConfig.dashboard);
+  response([grant],randomUUID());
+  await expect(approveDashboardApplication(state)).rejects.toThrow('status=changed');
+  response([grant]);
+  await expect(approveDashboardApplication(state)).rejects.toThrow('REDIRECT:/integrations/approve');
+  expect(JSON.parse(String(jest.mocked(global.fetch).mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+    localId: owner, installationId: installation, grantId: grant.grantId,
+  });
+  response([grant]);
+  const earlier = await applicationConnections(mockAccount, grant.grantId);
+  expect(earlier.applications[0].grantId).toBe(grant.grantId);
+  expect(JSON.parse(String(jest.mocked(global.fetch).mock.calls.at(-1)?.[1]?.body)).grantId).toBe(grant.grantId);
+  response([{...grant,grantId:randomUUID()}]);
+  await expect(approveDashboardApplication(state)).rejects.toThrow('status=changed');
+  await expect(projectUser(request())).resolves.toMatchObject({id:owner});
+  response([grant]);
+  expect((await applicationConnections(mockAccount)).applications[0]).toMatchObject({status:'connected',availability:'active'});
+  response([grant]);
+  state.set('operation','block');
+  await expect(setPanelApplication(state)).rejects.toThrow('status=blocked');
+  await expect(projectUser(request())).rejects.toMatchObject({code:'access_revoked'});
+  state.set('operation','restore');response([grant]);
+  await expect(setPanelApplication(state)).rejects.toThrow('status=restored');
+  await expect(projectUser(request())).resolves.toMatchObject({id:owner});
+  response([]);
+  expect((await applicationConnections(mockAccount)).applications[0].availability).toBe('inactive');
+  mockSync=false;
+  expect((await applicationConnections(mockAccount)).system?.status).toBe('paused');
+});
 
 it('keeps explicit consent through sign-out, a new verified login nonce and token refresh',async()=>{
   const id=await approved();
@@ -97,6 +166,31 @@ it('requires a fresh local consent for scope escalation and does not expand appr
   const id=String((await mockQuery('SELECT id FROM nileframe_project_approvals WHERE grant_id=$1',[mockIdentity.grantId])).rows[0].id);
   await expect(approveProject(form(id))).rejects.toThrow('REDIRECT:');
   await expect(projectUser(request(),'media:metadata')).resolves.toMatchObject({id:owner});
+});
+
+it('keeps the prior approval visible and revocable while expanded scopes await a decision', async () => {
+  await approved();
+  const originalGrant = mockIdentity.grantId;
+  mockIdentity.grantId = randomUUID();
+  mockIdentity.scopes = ['media:upload','media:metadata'];
+  const latest = await pending();
+  jest.mocked(global.fetch).mockResolvedValueOnce(Response.json({
+    installationId:installation, enabled:true, available:true, lastSync:new Date().toISOString(),
+    installed:[{clientId,name:'Nileframe Flow'}],
+    applications:[{clientId,name:'Nileframe Flow',grantId:mockIdentity.grantId,scopes:mockIdentity.scopes}],
+  }));
+  const [entry] = (await applicationConnections(mockAccount)).applications;
+  expect(entry).toMatchObject({requestId:latest,status:'pending',canApprove:true,approvedScopes:['media:upload']});
+  await expect(revokeProject(form(entry.requestId))).rejects.toThrow('REDIRECT:');
+  expect((await readProjectApproval(latest,owner))?.status).toBe('revoked');
+  await expect(projectUser(request())).rejects.toMatchObject({code:'panel_approval_required'});
+  mockIdentity.scopes = ['media:upload'];
+  // A single Dashboard grant cannot change its scopes in place.
+  await expect(projectUser(request())).rejects.toMatchObject({code:'access_revoked'});
+  mockIdentity.grantId = originalGrant;
+  await expect(projectUser(request())).rejects.toMatchObject({code:'panel_approval_required'});
+  mockIdentity.grantId = randomUUID();
+  await expect(projectUser(request())).rejects.toMatchObject({code:'panel_approval_required'});
 });
 
 it('revokes every current grant and keeps a reconnect blocked until explicit verified reapproval',async()=>{
@@ -150,6 +244,13 @@ it('rechecks the exact grant and durable revocation inside a mutation transactio
   const id=await approved(),user=await projectUser(request()),uploadId=randomUUID();
   await mockQuery(`INSERT INTO nileframe_project_assets(client_id,asset_id,work_id,upload_id,owner,installation_id,generation,declared_sha256,input)
     VALUES($1,$2,$3,$4,$5,$6,1,$7,'{}')`,[clientId,randomUUID(),randomUUID(),uploadId,owner,installation,'a'.repeat(64)]);
+  await mockQuery("UPDATE nileframe_project_approvals SET expires_at=now()-interval '1 year'");
+  await expect(withPostgresTransaction(client=>bindingGuard(user,uploadId,1)(client))).resolves.toBeUndefined();
+  await expect(withPostgresTransaction(client=>bindingGuard(user,uploadId,1,'media:metadata')(client))).rejects.toMatchObject({code:'access_revoked'});
+  await mockQuery('INSERT INTO nileframe_project_blocks(dashboard_origin,installation_id,client_id,client_name,blocked_by) VALUES ($1,$2,$3,$4,$5)',
+    [user.dashboard,user.installationId,user.clientId,user.name,user.id]);
+  await expect(withPostgresTransaction(client=>bindingGuard(user,uploadId,1)(client))).rejects.toMatchObject({code:'access_revoked'});
+  await mockQuery('DELETE FROM nileframe_project_blocks WHERE client_id=$1',[user.clientId]);
   await expect(withPostgresTransaction(client=>bindingGuard(user,uploadId,1)(client))).resolves.toBeUndefined();
   await expect(withPostgresTransaction(client=>bindingGuard({...user,grantId:randomUUID()},uploadId,1)(client))).rejects.toMatchObject({code:'access_revoked'});
   await setProjectConsent(id,owner,false);

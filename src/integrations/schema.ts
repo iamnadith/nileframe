@@ -29,6 +29,11 @@ export function ensureProjects(){return ready??=withPostgresTransaction(async cl
     ALTER TABLE nileframe_project_approvals ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
     ALTER TABLE nileframe_project_approvals ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
     ALTER TABLE nileframe_project_approvals ADD COLUMN IF NOT EXISTS legacy_approval boolean NOT NULL DEFAULT false;
+    CREATE TABLE IF NOT EXISTS nileframe_project_blocks (
+      dashboard_origin text NOT NULL, installation_id uuid NOT NULL, client_id text NOT NULL,
+      client_name text NOT NULL, blocked_by uuid NOT NULL, blocked_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY(dashboard_origin,installation_id,client_id)
+    );
     CREATE TABLE IF NOT EXISTS nileframe_project_consents (
       dashboard_origin text NOT NULL, installation_id uuid NOT NULL,
       client_id text NOT NULL, owner uuid NOT NULL, scopes text[] NOT NULL,

@@ -1,3 +1,4 @@
+import { assertProjectPermission } from '@/integrations/authorization/guard';
 import { projectEvent } from '@/integrations/tracking/events';
 import { z } from 'zod';
 import { query, withPostgresTransaction } from '@/platforms/postgres';
@@ -9,6 +10,7 @@ export type Binding={client_id:string;asset_id:string;work_id:string;upload_id:s
 export async function createAsset(user:ProjectUser,input:z.infer<typeof assetInput>){
   await ensureProjects();await ensureUploadJobs();
   await withPostgresTransaction(async client=>{
+    await assertProjectPermission(client,user,'media:upload');
     // Serialize takeover with completion and registration in upload-first order.
     const {rows:[pending]}=await client.query<{status:string;object_key:string}>(
       'SELECT status,object_key FROM nileframe_desktop_uploads WHERE id=$1 AND owner=$2 FOR UPDATE',[input.upload.id,user.id]);
@@ -41,20 +43,10 @@ export async function projectBinding(user:ProjectUser,uploadId:string,generation
   if(generation!==undefined&&generation!==binding.generation)throw new UploadError(409,'stale_worker','The asset belongs to a newer worker claim.');
   return binding;
 }
-export function bindingGuard(user:ProjectUser,uploadId:string,generation:number,scope:'media:upload'|'media:delete'='media:upload'):UploadMutationGuard{return async client=>{
+export function bindingGuard(user:ProjectUser,uploadId:string,generation:number,scope:'media:upload'|'media:delete'|'media:metadata'='media:upload'):UploadMutationGuard{return async client=>{
   const {rows:[binding]}=await client.query<Binding>('SELECT * FROM nileframe_project_assets WHERE client_id=$1 AND upload_id=$2 AND owner=$3 AND installation_id=$4 FOR UPDATE',[user.clientId,uploadId,user.id,user.installationId]);
   if(!binding||binding.generation!==generation)throw new UploadError(409,'stale_worker','A newer worker owns this asset.');
-  const allowed=await client.query(`SELECT u.id FROM auth_users u JOIN nileframe_project_approvals a ON a.owner=u.id
-    JOIN nileframe_project_consents c ON c.owner=a.owner AND c.client_id=a.client_id
-      AND c.dashboard_origin=a.dashboard_origin AND c.installation_id=a.installation_id
-    WHERE u.id=$1 AND u.status='active' AND u.role IN ('admin','superadmin') AND u.email_verified
-      AND a.client_id=$2 AND a.grant_id=$3 AND a.approved_at IS NOT NULL AND a.expires_at>now()
-      AND a.dashboard_origin=$4 AND a.installation_id=$5 AND a.revoked_at IS NULL
-      AND c.approved_at IS NOT NULL AND c.revoked_at IS NULL AND a.scopes <@ c.scopes
-      AND coalesce(u.registration_approval,'approved') NOT IN ('pending','rejected')
-      AND ($6::text<>'media:delete' OR (u.role='superadmin' AND 'media:delete'=ANY(a.scopes) AND 'media:delete'=ANY(c.scopes)))
-      AND EXISTS(SELECT 1 FROM nileframe_connector_settings WHERE id AND sync_enabled) FOR SHARE OF u,a,c`,[user.id,user.clientId,user.grantId,user.dashboard,user.installationId,scope]);
-  if(!allowed.rowCount)throw new UploadError(403,'access_revoked','The local project authorization changed.');
+  await assertProjectPermission(client,user,scope);
 };}
 export async function assetReceipt(user:ProjectUser,id:string){
   const binding=await projectBinding(user,id),job=await readJob(user.id,id);
